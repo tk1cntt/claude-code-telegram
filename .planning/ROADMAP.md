@@ -11,8 +11,8 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
 - [ ] **Phase 1: SDK Config Fixes** — Quick wins: buffer size + budget config
 - [ ] **Phase 2: Streaming Core** — Draft message, thinking blocks, tool visibility, chunked output
 - [ ] **Phase 3: Interactive UX** — AskUserQuestion inline keyboard, tool permission ask
-- [ ] **Phase 4: Reliability** — Timeout heartbeat, false completion detection
-- [ ] **Phase 5: Plan/Act Mode + Interrupt** — Mode separation, mid-stream Ctrl+C
+- [x] **Phase 4: Reliability** — Timeout heartbeat, false completion detection
+- [x] **Phase 5: Plan/Act Mode + Interrupt** — Mode separation, mid-stream Ctrl+C
 - [ ] **Phase 6: Hooks + Custom Tools** — PreToolUse/PostToolUse hooks, Telegram tools
 - [ ] **Phase 7: Auth Flow + Agentic Parity** — Auth UX, agentic mode capabilities
 
@@ -57,14 +57,14 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. AskUserQuestion tool calls hiển thị inline keyboard với các options trên Telegram
   2. User chọn option → bot gửi tool response lại cho Claude → Claude tiếp tục
-  3. Tool permission requests: user thấy inline keyboard "Approve/Deny" thay vì silent deny
-  4. Timeout 30s nếu user không phản hồi → deny tool, notify user
-  5. Không regression: classic mode vẫn hoạt động bình thường
+  3. Tool permission: `can_use_tool` chỉ deny khi vi phạm security (path traversal, boundary) — KHÔNG yêu cầu user approve cho tool bình thường
+  4. Timeout 30s nếu user không phản hồi AskUserQuestion → notify Claude
+  5. Không regression: classic mode vẫn hoạt động bình thường, YOLO flow không bị chặn
 **Plans**: TBD
 
 Plans:
 - [ ] 03-01: **Fix AskUserQuestion tool** — intercept tool calls trong stream handler, tạo inline keyboard, chờ user chọn → gửi tool response
-- [ ] 03-02: **Fix tool permission ask** — sửa `can_use_tool` callback: gửi event → inline keyboard "Approve/Deny" → chờ response với timeout
+- [ ] 03-02: Tool permission: `can_use_tool` chỉ deny security violations — KHÔNG hỏi user approve
 
 ### Phase 4: Reliability
 **Goal:** User luôn biết bot còn sống — task lâu không timeout silent, completion message chính xác
@@ -103,15 +103,16 @@ Plans:
 - [ ] 05-04: Mode transition UX — notify user khi chuyển mode, inline keyboard toggle
 
 ### Phase 6: Hooks + Custom Tools
-**Goal:** Hook system intercept tool calls, đăng ký custom Telegram tools cho Claude
-**Depends on**: Phase 2 (tool call visibility infrastructure)
+**Goal:** Hook system intercept tool calls cho logging/notification, đăng ký custom Telegram tools cho Claude
+**Depends on**: Phase 1 (tool call visibility infrastructure)
 **Requirements**: R5, R6
+**Design principle:** Telegram là YOLO medium — hooks chỉ dùng cho **logging/notification**, KHÔNG yêu cầu user approve mỗi tool call
 **Success Criteria** (what must be TRUE):
-  1. PreToolUse hook fires trước khi tool chạy — có thể approve/deny
-  2. PostToolUse hook fires sau khi tool chạy — log usage, gửi notification
-  3. Custom tools đăng ký được với SDK (send_poll, pin_message, v.v.)
-  4. Custom tools xuất hiện trong danh sách available tools của Claude
-  5. Hook + custom tool integration: custom tools cũng được intercept bởi hooks
+  1. PostToolUse hook fires sau khi tool chạy — log usage, gửi summary notification (không chặn)
+  2. Custom tools đăng ký được với SDK (send_poll, pin_message, v.v.)
+  3. Custom tools xuất hiện trong danh sách available tools của Claude
+  4. PreToolUse hook chỉ dùng cho **security rules** (path validation, dangerous commands) — NOT user approval
+  5. Không regression: classic mode vẫn hoạt động bình thường, YOLO flow không bị chặn
 **Plans**: TBD
 
 Plans:
@@ -144,11 +145,11 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. SDK Config Fixes | 0/2 | Not started | - |
-| 2. Streaming Core | 0/4 | Planned | - |
-| 3. Interactive UX | 0/2 | Not started | - |
-| 4. Reliability | 0/2 | Not started | - |
-| 5. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
+| 1. SDK Config Fixes | 2/2 | ✅ Complete | 2026-04-09 |
+| 2. Streaming Core | 4/4 | ✅ Complete | 2026-04-09 |
+| 3. Interactive UX | 2/2 | ✅ Complete | 2026-04-09 |
+| 4. Reliability | 2/2 | ✅ Complete | 2026-04-09 |
+| 5. Plan/Act Mode + Interrupt | 4/4 | ✅ Complete | 2026-04-09 |
 | 6. Hooks + Custom Tools | 0/4 | Not started | - |
 | 7. Auth Flow + Agentic Parity | 0/3 | Not started | - |
 
