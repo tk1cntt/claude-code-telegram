@@ -24,14 +24,19 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
   2. Tool calls hiển thị real-time: tên tool, input summary, status (running/done)
   3. Final text output gửi dưới dạng chunked messages (không phải 1 tin nhắn khổng lồ)
   4. UX hybrid hoạt động: draft cho thinking/tools, chunked cho final text
-  5. Không regression: classic mode vẫn hoạt động bình thường
+  5. **CRITICAL FIX**: Claude AskUserQuestion tool hiển thị inline keyboard cho user chọn trên Telegram
+  6. **CRITICAL FIX**: Tool permission requests — user được hỏi approve/deny thay vì silent deny
+  7. **CRITICAL FIX**: Thinking blocks phân biệt rõ ràng với normal text (🧠 indicator, style khác)
+  8. Không regression: classic mode vẫn hoạt động bình thường
 **Plans**: TBD
 
 Plans:
 - [ ] 01-01: Draft streaming engine — tạo draft message, update liên tục qua Telegram editMessageText
-- [ ] 01-02: Thinking block display — parse và hiển thị thinking blocks trong draft message
+- [ ] 01-02: Thinking blocks separate display — tách ThinkingBlock khỏi TextBlock trong `_handle_stream_message`, hiển thị với 🧠 indicator trong `_format_progress_update`
 - [ ] 01-03: Tool call visibility — intercept tool call events, hiển thị real-time trong draft
-- [ ] 01-04: Chunked final output — chia final text thành chunks, gửi riêng biệt
+- [ ] 01-04: **Fix AskUserQuestion tool** — intercept `AskUserQuestion` tool calls trong stream handler, hiển thị inline keyboard với options, chờ user chọn → gửi tool response lại cho Claude
+- [ ] 01-05: **Fix tool permission ask** — sửa `can_use_tool` callback: thay vì silent deny, gửi `ToolApprovalRequest` event → hiển thị inline keyboard "Approve/Deny" → chờ user response với timeout
+- [ ] 01-06: Chunked final output — chia final text thành chunks, gửi riêng biệt
 
 ### Phase 2: Plan/Act Mode + Interrupt
 **Goal:** Tách biệt plan/act mode rõ ràng, user có thể interrupt bất cứ lúc nào như Ctrl+C
@@ -94,7 +99,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Real-time Streaming Core | 0/4 | Not started | - |
+| 1. Real-time Streaming Core | 0/6 | Not started | - |
 | 2. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
 | 3. Hooks + Custom Tools | 0/4 | Not started | - |
 | 4. Auth Flow + Agentic Parity | 0/3 | Not started | - |

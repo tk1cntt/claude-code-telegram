@@ -4,17 +4,17 @@
 
 See: .planning/PROJECT.md (updated 2026-04-09)
 
-**Core value:** Bot Telegram phải có trải nghiệm Claude Code gần bằng CLI — user không phải hy sinh tính năng khi dùng qua Telegram.
-**Current focus:** Phase 1: Auth & Hooks
+**Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
+**Current focus:** Phase 1: Real-time Streaming Core
 
 ## Current Position
 
-Phase: 1 of 3 (Auth & Hooks)
-Plan: 0 of 3 in current phase
+Phase: 1 of 4 (Real-time Streaming Core)
+Plan: 0 of 6 in current phase
 Status: Ready to plan
-Last activity: 2026-04-09 — Roadmap created
+Last activity: 2026-04-09 — Roadmap updated with 3 critical fixes
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [░░░░░░░░░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
@@ -27,9 +27,10 @@ Progress: [░░░░░░░░░░] 0%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1. Auth & Hooks | 0/3 | 0 | - |
-| 2. Custom Tools & Plan Mode | 0/3 | 0 | - |
-| 3. Agentic Parity & Streaming UX | 0/3 | 0 | - |
+| 1. Real-time Streaming Core | 0/6 | 0 | - |
+| 2. Plan/Act Mode + Interrupt | 0/4 | 0 | - |
+| 3. Hooks + Custom Tools | 0/4 | 0 | - |
+| 4. Auth Flow + Agentic Parity | 0/3 | 0 | - |
 
 **Recent Trend:**
 - No data yet
@@ -39,8 +40,9 @@ Progress: [░░░░░░░░░░] 0%
 
 ### Decisions
 
-- [Roadmap]: 3-phase structure derived from requirements, not imposed template
-- [Roadmap]: Auth + hooks shipped first (biggest functional gaps)
+- [Roadmap]: 4-phase structure: Streaming Core → Plan/Act + Interrupt → Hooks + Tools → Auth + Agentic
+- [Roadmap]: Hybrid UX model — draft for thinking/tools, chunked for final text
+- [Roadmap]: 3 CRITICAL FIXes added to Phase 1: AskUserQuestion tool, tool permission ask, thinking blocks separate display
 - [Roadmap]: Each phase independently shippable
 
 ### Pending Todos
@@ -49,10 +51,12 @@ None yet.
 
 ### Blockers/Concerns
 
-None yet.
+- **AskUserQuestion tool**: Claude sends tool call → bot doesn't display inline keyboard → Claude waits indefinitely (Phase 1 plan 01-04)
+- **Tool permission silent deny**: `can_use_tool` denies without notifying user (Phase 1 plan 01-05)
+- **Thinking blocks merged with text**: `_handle_stream_message` gộp ThinkingBlock vào text_parts, không phân biệt (Phase 1 plan 01-02)
 
 ## Session Continuity
 
 Last session: 2026-04-09
-Stopped at: Roadmap created, awaiting /gsd-plan-phase 1
+Stopped at: Roadmap updated with 3 critical fixes, awaiting /gsd-plan-phase 1
 Resume file: None
