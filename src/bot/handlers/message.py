@@ -445,7 +445,25 @@ async def handle_text_message(
         mcp_images: list[ImageAttachment] = []
 
         # Enhanced stream updates handler with progress tracking
+        last_stream_event = asyncio.get_event_loop().time()
+        running_tool_start: Optional[float] = None
+        running_tool_name: Optional[str] = None
+
         async def stream_handler(update_obj):
+            nonlocal last_stream_event, running_tool_start, running_tool_name
+            last_stream_event = asyncio.get_event_loop().time()
+
+            # Track running tool for progress indicator
+            if update_obj.tool_calls:
+                for tc in update_obj.tool_calls:
+                    tc_name = tc.get("name", "")
+                    if tc_name in ("Bash", "Write", "Edit", "Read", "Grep"):
+                        running_tool_name = tc_name
+                        running_tool_start = asyncio.get_event_loop().time()
+                    elif tc_name == "tool_result" or update_obj.type == "tool_result":
+                        running_tool_name = None
+                        running_tool_start = None
+
             # Intercept send_image_to_user MCP tool calls.
             # The SDK namespaces MCP tools as "mcp__<server>__<tool>".
             if update_obj.tool_calls:
@@ -475,6 +493,39 @@ async def handle_text_message(
                     await progress_msg.edit_text(progress_text, parse_mode="HTML")
             except Exception as e:
                 logger.warning("Failed to update progress message", error=str(e))
+
+        # Heartbeat status task — updates progress message every 30s
+        # so user knows bot is still working on long-running tasks
+        heartbeat_interval = 30.0
+        heartbeat_statuses = [
+            "⏳ Still working... Claude is processing your request",
+            "⏳ This is taking a bit longer than usual, still working...",
+            "⏳ Large task in progress — please be patient",
+        ]
+        heartbeat_count = 0
+
+        async def _status_heartbeat() -> None:
+            nonlocal heartbeat_count
+            try:
+                while True:
+                    await asyncio.sleep(heartbeat_interval)
+                    # Only send if no recent stream event (user already sees progress)
+                    elapsed = asyncio.get_event_loop().time() - last_stream_event
+                    if elapsed >= heartbeat_interval:
+                        status = heartbeat_statuses[heartbeat_count % len(heartbeat_statuses)]
+                        # Add running tool info if available
+                        if running_tool_name and running_tool_start:
+                            tool_elapsed = int(asyncio.get_event_loop().time() - running_tool_start)
+                            status += f"\n\n🔧 {running_tool_name} running for {tool_elapsed}s"
+                        try:
+                            await progress_msg.edit_text(status, parse_mode="HTML")
+                        except Exception:
+                            pass  # Message may have been deleted
+                        heartbeat_count += 1
+            except asyncio.CancelledError:
+                pass
+
+        heartbeat_task = asyncio.create_task(_status_heartbeat())
 
         # Run Claude command
         try:
@@ -528,7 +579,12 @@ async def handle_text_message(
                 FormattedMessage(_format_error_message(e), parse_mode="HTML")
             ]
 
-        # Delete progress message
+        # Cancel heartbeat and delete progress message
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
         await progress_msg.delete()
 
         # Use MCP-collected images (from send_image_to_user tool calls)

@@ -589,6 +589,7 @@ class ClaudeSDKManager:
                 content = "\n".join(content_parts).strip()
 
             if not content and tools_used:
+                # Detect false completion: tools ran but produced no output
                 tool_names = [
                     tool.get("name", "")
                     for tool in tools_used
@@ -596,7 +597,38 @@ class ClaudeSDKManager:
                 ]
                 unique_tool_names = list(dict.fromkeys(tool_names))
                 tools_summary = ", ".join(unique_tool_names) or "unknown"
-                content = TASK_COMPLETED_MSG.format(tools_summary=tools_summary)
+
+                # Check for tool errors in messages
+                tool_errors = []
+                for msg in messages:
+                    msg_type = type(msg).__name__
+                    if "ToolResult" in msg_type and getattr(msg, "is_error", False):
+                        tool_name = getattr(msg, "tool_name", "unknown")
+                        tool_errors.append(f"{tool_name}: {getattr(msg, 'error', '')}")
+
+                if tool_errors:
+                    content = (
+                        f"⚠️ Task completed with errors:\n"
+                        + "\n".join(f"• {e}" for e in tool_errors[:5])
+                        + f"\n\nTools used: {tools_summary}"
+                    )
+                else:
+                    # Tools ran but no text output — warn user to verify
+                    write_tools = {
+                        "Write", "Edit", "create_file", "edit_file",
+                    }
+                    used_file_tools = any(
+                        n in write_tools or n == "Bash"
+                        for n in unique_tool_names
+                    )
+                    if used_file_tools:
+                        content = (
+                            f"⚠️ Task completed but produced no text output.\n"
+                            f"Tools used: {tools_summary}\n"
+                            f"Please verify files were created/modified as expected."
+                        )
+                    else:
+                        content = TASK_COMPLETED_MSG.format(tools_summary=tools_summary)
 
             return ClaudeResponse(
                 content=content,
