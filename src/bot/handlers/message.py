@@ -4,7 +4,7 @@ import asyncio
 from typing import Optional
 
 import structlog
-from telegram import InputMediaPhoto, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
 from telegram.ext import ContextTypes
 
 from ...claude.exceptions import (
@@ -314,6 +314,58 @@ def _format_process_error(error_str: str) -> str:
     )
 
 
+async def _handle_ask_user_question(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    tool_input: dict,
+) -> None:
+    """Handle Claude's AskUserQuestion tool call.
+
+    Displays an inline keyboard with options for the user to choose from.
+    The answer is stored in user_data and prepended to the next message.
+    """
+    question = tool_input.get("question", "Please choose an option:")
+    options = tool_input.get("options", [])
+
+    if not options:
+        return
+
+    # Build inline keyboard
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                text=opt,
+                callback_data=f"ask:{opt}",
+            )
+        ]
+        for opt in options
+    ]
+
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    # Store pending question state
+    context.user_data["pending_question"] = {
+        "question": question,
+        "options": options,
+    }
+
+    # Send question to user
+    chat = update.effective_chat
+    msg_thread_id = getattr(update.message, "message_thread_id", None) if update.message else None
+    try:
+        kwargs = {
+            "chat_id": chat.id,
+            "text": f"❓ <b>{escape_html(question)}</b>\n\n<i>Please select an option below:</i>",
+            "reply_markup": reply_markup,
+            "parse_mode": "HTML",
+        }
+        if msg_thread_id is not None:
+            kwargs["message_thread_id"] = msg_thread_id
+        await context.bot.send_message(**kwargs)
+    except Exception as e:
+        logger.warning("Failed to send AskUserQuestion keyboard", error=str(e))
+
+
 async def handle_text_message(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
@@ -321,6 +373,19 @@ async def handle_text_message(
     user_id = update.effective_user.id
     message_text = update.message.text
     settings: Settings = context.bot_data["settings"]
+
+    # Prepend answer from pending AskUserQuestion if present
+    pending_q = context.user_data.pop("pending_question", None)
+    if pending_q:
+        question = pending_q.get("question", "")
+        # If user typed custom response, use it; otherwise use stored answer
+        user_answer = context.user_data.pop("ask_user_answer", message_text)
+        message_text = f"My answer to '{question}': {user_answer}"
+        logger.info(
+            "Prepending answer to pending question",
+            question=question,
+            answer=user_answer[:50],
+        )
 
     # Get services
     rate_limiter: Optional[RateLimiter] = context.bot_data.get("rate_limiter")
@@ -397,6 +462,12 @@ async def handle_text_message(
                         )
                         if img:
                             mcp_images.append(img)
+
+                    # Intercept AskUserQuestion tool calls
+                    if tc_name == "AskUserQuestion":
+                        await _handle_ask_user_question(
+                            update, context, tc.get("input", {})
+                        )
 
             try:
                 progress_text = await _format_progress_update(update_obj)
