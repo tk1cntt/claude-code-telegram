@@ -1,88 +1,115 @@
-# Roadmap: Claude Code Telegram Bot — Feature Parity
+# Roadmap: Claude Code Telegram Bot — CLI Relay
 
 ## Overview
 
-Close the gap between Claude CLI terminal experience and Telegram Bot SDK experience. Ship authentication flow and hook system first (biggest functional gaps), then custom tools and plan mode UX, then agentic mode expansion with real-time streaming UX. Each phase is independently shippable — the bot gets measurably better after every phase.
+Biến Telegram bot thành **CLI relay** — user trải nghiệm gần bằng terminal trực tiếp. Trọng tâm: streaming real-time (hybrid UX), tool call visibility, plan/act mode separation, mid-stream interrupt. Hook system và custom tools là nền tảng phụ trợ. Authentication flow và agentic parity là yêu cầu hoàn thiện.
+
+Mỗi phase độc lập ship được — bot measurable improvement sau mỗi phase.
 
 ## Phases
 
-- [ ] **Phase 1: Auth & Hooks** — Authentication flow + PreToolUse/PostToolUse hook system
-- [ ] **Phase 2: Custom Tools & Plan Mode** — Custom tool registration + plan/act mode UX separation
-- [ ] **Phase 3: Agentic Parity & Streaming UX** — Agentic mode expansion + interactive streaming with thinking blocks
+- [ ] **Phase 1: Real-time Streaming Core** — Draft message streaming, thinking blocks, tool call visibility
+- [ ] **Phase 2: Plan/Act Mode + Interrupt** — Mode separation, mid-stream interrupt, session state preservation
+- [ ] **Phase 3: Hooks + Custom Tools** — PreToolUse/PostToolUse hooks, custom Telegram tool registration
+- [ ] **Phase 4: Auth Flow + Agentic Parity** — Authentication UX, agentic mode capabilities match classic
 
 ## Phase Details
 
-### Phase 1: Auth & Hooks
-**Goal:** Users can authenticate without manual server-side key setup, and the bot intercepts/logs tool usage in real time
+### Phase 1: Real-time Streaming Core
+**Goal:** User thấy Claude đang làm gì real-time — thinking blocks, tool calls, draft text updates — như terminal scroll
 **Depends on**: Nothing (first phase)
-**Requirements**: R1, R4
+**Requirements**: R1, R2
 **Success Criteria** (what must be TRUE):
-  1. User can authenticate via browser OAuth flow initiated from Telegram (no manual ANTHROPIC_API_KEY entry on server)
-  2. User sees a guided setup flow when no API key is detected (step-by-step instructions via Telegram)
-  3. PreToolUse hook fires before any tool execution and can approve/deny the call
-  4. PostToolUse hook fires after tool execution and logs usage details
-  5. User receives Telegram notification when a tool is used (name, status, result summary)
+  1. Draft message được tạo và update liên tục khi Claude generate (thinking blocks visible)
+  2. Tool calls hiển thị real-time: tên tool, input summary, status (running/done)
+  3. Final text output gửi dưới dạng chunked messages (không phải 1 tin nhắn khổng lồ)
+  4. UX hybrid hoạt động: draft cho thinking/tools, chunked cho final text
+  5. Không regression: classic mode vẫn hoạt động bình thường
 **Plans**: TBD
 
 Plans:
-- [ ] 01-01: Authentication flow — browser OAuth via `claude login` equivalent + API key detection/guidance
-- [ ] 01-02: PreToolUse hook registration — intercept tool calls, log before execution, support approve/deny
-- [ ] 01-03: PostToolUse hook registration — log after execution, send Telegram notification to user
+- [ ] 01-01: Draft streaming engine — tạo draft message, update liên tục qua Telegram editMessageText
+- [ ] 01-02: Thinking block display — parse và hiển thị thinking blocks trong draft message
+- [ ] 01-03: Tool call visibility — intercept tool call events, hiển thị real-time trong draft
+- [ ] 01-04: Chunked final output — chia final text thành chunks, gửi riêng biệt
 
-### Phase 2: Custom Tools & Plan Mode
-**Goal:** Users can use Telegram-specific tools within Claude sessions, and clearly see/switch between plan and act modes
-**Depends on**: Phase 1 (hooks must exist before custom tools can hook into them)
-**Requirements**: R2, R3
+### Phase 2: Plan/Act Mode + Interrupt
+**Goal:** Tách biệt plan/act mode rõ ràng, user có thể interrupt bất cứ lúc nào như Ctrl+C
+**Depends on**: Phase 1 (streaming infrastructure needed for interrupt)
+**Requirements**: R3, R4
 **Success Criteria** (what must be TRUE):
-  1. Custom Telegram tools (e.g., send_poll, pin_message) are registered and callable by Claude Agent
-  2. New tools appear in Claude's available tools list and execute correctly when invoked
-  3. Bot displays clear visual indicator when in plan mode vs act mode (message formatting, inline buttons, or status text)
-  4. User can enter plan mode via `/plan` command or EnterPlanMode tool, and exit via `/act` or ExitPlanMode
-  5. Plan mode produces structured plan output without executing tools; act mode executes normally
+  1. Bot hiển thị clear indicator đang ở plan mode hay act mode (inline button, status text)
+  2. `/plan` command vào plan mode, `/act` command vào act mode
+  3. Plan mode: Claude output kế hoạch, KHÔNG chạy tools
+  4. Act mode: Claude thực thi bình thường
+  5. User nhấn Stop button → Claude dừng generation gracefully, session state giữ nguyên
+  6. Interrupt không làm mất context — có thể continue sau đó
 **Plans**: TBD
 
 Plans:
-- [ ] 02-01: Custom tools registration system — register Telegram-specific tools with Claude Agent SDK
-- [ ] 02-02: Plan mode UI — separate display, mode indicator, EnterPlanMode/ExitPlanMode support
-- [ ] 02-03: Hook integration — connect custom tools to existing PreToolUse/PostToolUse hooks from Phase 1
+- [ ] 02-01: Plan/Act mode state management — lưu mode trong user_data, indicator UI
+- [ ] 02-02: Plan mode handler — Claude output plan without tool execution
+- [ ] 02-03: Mid-stream interrupt — stop button, graceful cancellation, session preservation
+- [ ] 02-04: Mode transition UX — notify user khi chuyển mode, inline keyboard toggle
 
-### Phase 3: Agentic Parity & Streaming UX
-**Goal:** Agentic mode matches classic mode capabilities, and users see real-time thinking/streaming with mid-stream interrupt
-**Depends on**: Phase 2 (plan mode infrastructure feeds into agentic mode expansion)
+### Phase 3: Hooks + Custom Tools
+**Goal:** Hook system intercept tool calls, đăng ký custom Telegram tools cho Claude
+**Depends on**: Phase 1 (tool call visibility infrastructure)
 **Requirements**: R5, R6
 **Success Criteria** (what must be TRUE):
-  1. Agentic mode supports all commands/tools available in classic mode (full parity)
-  2. Claude's thinking blocks are visible to user in real-time during generation (not just final output)
-  3. Draft/streaming messages update in Telegram as Claude generates them (not sent only on completion)
-  4. User can interrupt mid-stream via Telegram command/button and Claude stops generation gracefully
-  5. Streaming interrupt does not corrupt session state or lose context
+  1. PreToolUse hook fires trước khi tool chạy — có thể approve/deny
+  2. PostToolUse hook fires sau khi tool chạy — log usage, gửi notification
+  3. Custom tools đăng ký được với SDK (send_poll, pin_message, v.v.)
+  4. Custom tools xuất hiện trong danh sách available tools của Claude
+  5. Hook + custom tool integration: custom tools cũng được intercept bởi hooks
 **Plans**: TBD
 
 Plans:
-- [ ] 03-01: Agentic mode command expansion — audit and fill gaps vs classic mode
-- [ ] 03-02: Real-time streaming UX — draft message updates, thinking block display
-- [ ] 03-03: Mid-stream interrupt — user-triggered stop with clean session preservation
+- [ ] 03-01: Hook system core — PreToolUse/PostToolUse registration và execution pipeline
+- [ ] 03-02: Hook notifications — gửi Telegram notification khi tool used
+- [ ] 03-03: Custom tools registration — register Telegram-specific tools với SDK
+- [ ] 03-04: Hook-custom tool integration — hooks intercept cả custom tools
+
+### Phase 4: Auth Flow + Agentic Parity
+**Goal:** Authentication UX mượt mà, agentic mode đầy đủ capabilities như classic
+**Depends on**: Phase 2 (mode infrastructure), Phase 3 (hooks maturity)
+**Requirements**: R7, R8
+**Success Criteria** (what must be TRUE):
+  1. User initiates auth từ Telegram → browser OAuth flow (hoặc guided API key setup)
+  2. Guided setup flow khi không phát hiện API key/credentials
+  3. Agentic mode hỗ trợ đủ commands như classic mode
+  4. Agentic mode dùng được streaming + interrupt từ Phase 1-2
+  5. Không regression: classic mode vẫn hoạt động bình thường
+**Plans**: TBD
+
+Plans:
+- [ ] 04-01: Auth flow — browser OAuth hoặc guided API key setup từ Telegram
+- [ ] 04-02: Agentic mode expansion — audit và fill gaps vs classic mode
+- [ ] 04-03: Agentic streaming integration — áp dụng streaming/interupt vào agentic mode
 
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3
+Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Auth & Hooks | 0/3 | Not started | - |
-| 2. Custom Tools & Plan Mode | 0/3 | Not started | - |
-| 3. Agentic Parity & Streaming UX | 0/3 | Not started | - |
+| 1. Real-time Streaming Core | 0/4 | Not started | - |
+| 2. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
+| 3. Hooks + Custom Tools | 0/4 | Not started | - |
+| 4. Auth Flow + Agentic Parity | 0/3 | Not started | - |
 
 ## Coverage Validation
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| R1: Hook system | Phase 1 | Pending |
-| R2: Custom tools registration | Phase 2 | Pending |
-| R3: Plan mode UX | Phase 2 | Pending |
-| R4: Authentication flow | Phase 1 | Pending |
-| R5: Agentic mode parity | Phase 3 | Pending |
-| R6: Interactive streaming UX | Phase 3 | Pending |
+| R1: Real-time streaming (hybrid UX) | Phase 1 | Pending |
+| R2: Tool call visibility | Phase 1 | Pending |
+| R3: Plan/Act mode separation | Phase 2 | Pending |
+| R4: Mid-stream interrupt | Phase 2 | Pending |
+| R5: Hook system | Phase 3 | Pending |
+| R6: Custom tools registration | Phase 3 | Pending |
+| R7: Authentication flow | Phase 4 | Pending |
+| R8: Agentic mode parity | Phase 4 | Pending |
 
-**Mapped: 6/6 ✓** — All Active requirements assigned, no orphans.
+**Mapped: 8/8 ✓** — All Active requirements assigned, no orphans.

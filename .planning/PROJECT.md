@@ -1,12 +1,12 @@
-# Claude Code Telegram Bot — Feature Parity
+# Claude Code Telegram Bot — CLI Relay
 
 ## What This Is
 
-Bổ sung các tính năng mà Claude CLI terminal có đầy đủ nhưng bot Telegram SDK chưa đáp ứng được hết. Hiện tại bot đã chạy qua `claude-agent-sdk` với session management, streaming, và cost tracking — còn thiếu hooks (PreToolUse/PostToolUse), custom tools, plan mode UX riêng, authentication flow mượt như CLI (`claude login` browser OAuth), và agentic mode còn ít command hơn classic.
+Telegram relay app trung chuyển giữa user và Claude CLI sao cho trải nghiệm **gần bằng dùng terminal trực tiếp**. Bot không chỉ là request/response — nó stream real-time, hiển thị thinking blocks, tool calls đang chạy, cho phép interrupt giữa chừng, và tách biệt plan/act mode rõ ràng. UX model: **hybrid** — draft message cho thinking/tool calls, chunked messages cho final text output.
 
 ## Core Value
 
-Bot Telegram phải có trải nghiệm Claude Code gần bằng CLI — user không phải hy sinh tính năng khi dùng qua Telegram.
+User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
 
 ## Requirements
 
@@ -30,12 +30,14 @@ Bot Telegram phải có trải nghiệm Claude Code gần bằng CLI — user kh
 
 ### Active
 
-- [ ] **R1: Hook system** — Đăng ký PreToolUse và PostToolUse hooks để bot có thể: (a) intercept tool calls trước khi chạy, (b) ghi log sau khi tool chạy, (c) gửi notification cho user về tool usage
-- [ ] **R2: Custom tools registration** — Cho phép đăng ký custom tools cho Claude Agent SDK, ví dụ Telegram-specific tools (send_poll, pin_message, v.v.)
-- [ ] **R3: Plan mode UX** — Tách biệt plan mode với act mode: hiển thị UI khác nhau, có indicator rõ ràng, hỗ trợ EnterPlanMode/ExitPlanMode đúng cách
-- [ ] **R4: Authentication flow** — Hỗ trợ ít nhất 1 trong 2: (a) Browser OAuth như `claude login`, (b) Tự động phát hiện và hướng dẫn setup ANTHROPIC_API_KEY khi chưa có
-- [ ] **R5: Agentic mode parity** — Mở rộng agentic mode để có đủ command và trải nghiệm tương đương classic mode (hoặc hợp nhất 2 mode nếu hợp lý)
-- [ ] **R6: Interactive streaming UX** — Gửi draft message real-time khi Claude đang suy nghĩ (thinking blocks), hỗ trợ interrupt mid-stream từ Telegram
+- [ ] **R1: Real-time streaming (hybrid UX)** — Draft message cập nhật liên tục khi Claude đang generate (thinking blocks, tool calls), chunked messages cho final text output. User thấy tiến trình như terminal scroll.
+- [ ] **R2: Tool call visibility** — Hiển thị tool đang chạy (tên, input, status) real-time qua Telegram. User thấy Claude đang làm gì, kết quả intermediate ra sao.
+- [ ] **R3: Plan/Act mode separation** — Tách biệt rõ ràng: plan mode → Claude output kế hoạch → user review → approve → act mode → thực thi. Có indicator trực quan đang ở mode nào.
+- [ ] **R4: Mid-stream interrupt** — User có thể dừng Claude bất cứ lúc nào (như Ctrl+C) qua Telegram button/command. Session state và context được giữ nguyên.
+- [ ] **R5: Hook system (PreToolUse/PostToolUse)** — Đăng ký hooks để: (a) intercept tool calls trước khi chạy, (b) ghi log sau khi tool chạy, (c) gửi notification realtime về tool usage
+- [ ] **R6: Custom tools registration** — Cho phép đăng ký custom tools cho Claude Agent (Telegram-specific: send_poll, pin_message, v.v.)
+- [ ] **R7: Authentication flow** — Hỗ trợ ít nhất 1 trong 2: (a) Browser OAuth như `claude login`, (b) Tự động phát hiện và hướng dẫn setup ANTHROPIC_API_KEY khi chưa có
+- [ ] **R8: Agentic mode parity** — Agentic mode có đủ capabilities như classic mode (hoặc hợp nhất 2 mode nếu hợp lý)
 
 ### Out of Scope
 
@@ -71,9 +73,10 @@ Bot Telegram phải có trải nghiệm Claude Code gần bằng CLI — user kh
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | Dùng `claude-agent-sdk` thay vì CLI subprocess | SDK đã thay thế CLI backend (Finding 3 đã resolve) | ✓ Good |
-| Agentic mode là primary focus | Ít overhead, phù hợp với Telegram UX hơn | — Pending |
-| Ship từng tính năng riêng lẻ (không bundle) | Tránh PR quá lớn như #167, #152 | — Pending |
+| Hybrid UX model | Draft cho thinking/tools, chunked cho text — cân bằng giữa readability và terminal-like feel | — Pending |
+| Streaming là ưu tiên số 1 | Gap lớn nhất giữa CLI và bot hiện tại | — Pending |
 | `can_use_tool` callback hiện tại là đủ cho MVP hooks | SDK đã có, chỉ cần expose và mở rộng | ⚠️ Revisit |
+| Ship từng tính năng riêng lẻ (không bundle) | Tránh PR quá lớn như #167, #152 | — Pending |
 
 ## Evolution
 
