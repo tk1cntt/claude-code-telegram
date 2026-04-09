@@ -71,11 +71,32 @@ async def _format_progress_update(update_obj) -> Optional[str]:
         return f"❌ <b>Error</b>\n\n<i>{update_obj.get_error_message()}</i>"
 
     elif update_obj.type == "assistant" and update_obj.tool_calls:
-        # Show when tools are being called
+        # Show when tools are being called — with input summaries
         tool_names = update_obj.get_tool_names()
         if tool_names:
             tools_text = ", ".join(tool_names)
-            return f"🔧 <b>Using tools:</b> {tools_text}"
+            # Add tool input preview for first tool call
+            tool_preview = ""
+            if update_obj.tool_calls:
+                first_tool = update_obj.tool_calls[0]
+                tool_input = first_tool.get("input", {})
+                cmd = tool_input.get("command", "")
+                file_path = tool_input.get("file_path", "") or tool_input.get("path", "")
+                if cmd:
+                    cmd_preview = cmd[:80] + ("..." if len(cmd) > 80 else "")
+                    tool_preview = f"\n\n<code>{escape_html(cmd_preview)}</code>"
+                elif file_path:
+                    tool_preview = f"\n\n<code>{escape_html(file_path)}</code>"
+            return f"🔧 <b>Using:</b> {tools_text}{tool_preview}"
+
+    elif update_obj.type == "assistant" and update_obj.thinking:
+        # Thinking blocks — displayed separately from normal text
+        thinking_preview = (
+            update_obj.thinking[:200] + "..."
+            if len(update_obj.thinking) > 200
+            else update_obj.thinking
+        )
+        return f"🧠 <b>Thinking...</b>\n\n<i>{escape_html(thinking_preview)}</i>"
 
     elif update_obj.type == "assistant" and update_obj.content:
         # Regular content updates with preview
@@ -84,7 +105,7 @@ async def _format_progress_update(update_obj) -> Optional[str]:
             if len(update_obj.content) > 150
             else update_obj.content
         )
-        return f"🤖 <b>Claude is working...</b>\n\n<i>{content_preview}</i>"
+        return f"🤖 <b>Claude is working...</b>\n\n<i>{escape_html(content_preview)}</i>"
 
     elif update_obj.type == "system":
         # System initialization or other system messages

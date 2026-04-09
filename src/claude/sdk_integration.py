@@ -67,6 +67,7 @@ class StreamUpdate:
 
     type: str  # 'assistant', 'user', 'system', 'result', 'stream_delta'
     content: Optional[str] = None
+    thinking: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     metadata: Optional[Dict[str, Any]] = None
     progress: Optional[Dict[str, Any]] = None
@@ -693,6 +694,7 @@ class ClaudeSDKManager:
                 # Extract content from assistant message
                 content = getattr(message, "content", [])
                 text_parts = []
+                thinking_parts = []
                 tool_calls = []
 
                 if content and isinstance(content, list):
@@ -708,12 +710,13 @@ class ClaudeSDKManager:
                         elif isinstance(block, TextBlock):
                             text_parts.append(block.text)
                         elif isinstance(block, ThinkingBlock):
-                            text_parts.append(block.thinking)
+                            thinking_parts.append(block.thinking)
 
-                if text_parts or tool_calls:
+                if text_parts or thinking_parts or tool_calls:
                     update = StreamUpdate(
                         type="assistant",
                         content=("\n".join(text_parts) if text_parts else None),
+                        thinking=("\n".join(thinking_parts) if thinking_parts else None),
                         tool_calls=tool_calls if tool_calls else None,
                     )
                     await stream_callback(update)
