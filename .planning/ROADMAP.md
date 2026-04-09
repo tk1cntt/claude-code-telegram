@@ -29,7 +29,9 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
   7. **CRITICAL FIX**: Thinking blocks phân biệt rõ ràng với normal text (🧠 indicator, style khác)
   8. **CRITICAL FIX**: Timeout >300s — user nhận status updates mỗi 30s biết bot vẫn chạy, timeout configurable
   9. **CRITICAL FIX**: "Task completed" chính xác — verify tool output, phân biệt success/no-output/error
-  10. Không regression: classic mode vẫn hoạt động bình thường
+  10. SDK buffer không overflow với sessions lớn (`max_buffer_size=10MB`)
+  11. Budget config đúng: `max_budget_usd=None` khi không có config (không phải `0` blocking)
+  12. Không regression: classic mode vẫn hoạt động bình thường
 **Plans**: TBD
 
 Plans:
@@ -41,6 +43,8 @@ Plans:
 - [ ] 01-06: Chunked final output — chia final text thành chunks, gửi riêng biệt
 - [ ] 01-07: **Fix 300s timeout UX** — (a) Heartbeat status updates mỗi 30s cho user biết bot vẫn chạy, (b) Configurable timeout qua `.env` (tăng lên 900s), (c) Progress indicator khi tool đang chạy lâu
 - [ ] 01-08: **Fix false "Task completed"** — (a) Verify tool output trước khi báo success, (b) Phân biệt "completed with output" vs "completed but no output" vs "completed with errors", (c) Post-task file verification cho Write/Bash tools
+- [ ] 01-09: **Fix max_buffer_size overflow** — Thêm `max_buffer_size=10MB` vào `ClaudeAgentOptions`, tránh overflow error cho sessions lớn
+- [ ] 01-10: **Fix max_budget_usd=0 blocking** — Khi config không có `max_cost_per_request`, set `max_budget_usd=None` thay vì `0` (0 = SDK block mọi chi tiêu)
 
 ### Phase 2: Plan/Act Mode + Interrupt
 **Goal:** Tách biệt plan/act mode rõ ràng, user có thể interrupt bất cứ lúc nào như Ctrl+C
@@ -103,7 +107,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Real-time Streaming Core | 0/8 | Not started | - |
+| 1. Real-time Streaming Core | 0/10 | Not started | - |
 | 2. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
 | 3. Hooks + Custom Tools | 0/4 | Not started | - |
 | 4. Auth Flow + Agentic Parity | 0/3 | Not started | - |

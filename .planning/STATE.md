@@ -56,6 +56,8 @@ None yet.
 - **Thinking blocks merged with text**: `_handle_stream_message` gộp ThinkingBlock vào text_parts, không phân biệt (Phase 1 plan 01-02)
 - **300s timeout — no feedback**: User sees "Processing..." for 5 mins with no status updates (#172) (Phase 1 plan 01-07)
 - **False "Task completed"**: Reports ✅ even when tools produced no output — Claude hallucinates success (#172) (Phase 1 plan 01-08)
+- **max_buffer_size missing**: No buffer size limit in ClaudeAgentOptions — risk of overflow on large sessions (Phase 1 plan 01-09)
+- **max_budget_usd=0 blocking**: When config has no max_cost_per_request, SDK gets budget=0 which blocks ALL spending (Phase 1 plan 01-10)
 
 ## Session Continuity
 
