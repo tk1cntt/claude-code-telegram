@@ -42,13 +42,13 @@ Plans:
   3. Tool calls hiển thị real-time: tên tool, input summary, status (running/done)
   4. Final text output gửi dưới dạng chunked messages (không phải 1 tin nhắn khổng lồ)
   5. Không regression: classic mode vẫn hoạt động bình thường
-**Plans**: TBD
+**Plans**: 4 plans
 
 Plans:
-- [ ] 02-01: Draft streaming engine — tạo draft message, update liên tục qua Telegram editMessageText
-- [ ] 02-02: Thinking blocks separate display — tách ThinkingBlock khỏi TextBlock trong `_handle_stream_message`, hiển thị với 🧠 indicator
-- [ ] 02-03: Tool call visibility — intercept tool call events, hiển thị real-time trong draft
-- [ ] 02-04: Chunked final output — chia final text thành chunks, gửi riêng biệt
+- [ ] 02-01: Draft streaming engine — Upgrade DraftStreamer from sendMessageDraft to sendMessage + editMessageText pattern; create/update/finalize lifecycle; rate limiting; wire into orchestrator
+- [ ] 02-02: Thinking blocks separate display — Add `thinking` field to StreamUpdate; separate ThinkingBlock from TextBlock in `_handle_stream_message`; 🧠 indicator in progress + draft
+- [ ] 02-03: Tool call visibility — Tool input summaries with secret redaction; 🔧 indicator in progress updates; running tool state tracking in draft stream
+- [ ] 02-04: Chunked final output — `chunk_message_by_paragraphs()` utility; paragraph/code-block/sentence-aware splitting; wired into ResponseFormatter
 
 ### Phase 3: Interactive UX
 **Goal:** Claude cần user confirm → bot hiển thị inline keyboard thay vì silent fail/hang
@@ -145,7 +145,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. SDK Config Fixes | 0/2 | Not started | - |
-| 2. Streaming Core | 0/4 | Not started | - |
+| 2. Streaming Core | 0/4 | Planned | - |
 | 3. Interactive UX | 0/2 | Not started | - |
 | 4. Reliability | 0/2 | Not started | - |
 | 5. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
