@@ -9,10 +9,10 @@ See: .planning/PROJECT.md (updated 2026-04-09)
 
 ## Current Position
 
-Phase: 1 of 7 (SDK Config Fixes)
-Plan: 0 of 2 in current phase
-Status: Ready to plan
-Last activity: 2026-04-09 — Roadmap restructured: 10 plans → 7 smaller phases
+Phase: 2 of 7 (Streaming Core)
+Plan: 0 of 4 in current phase
+Status: Phase 1 complete ✅ — Ready for Phase 2
+Last activity: 2026-04-09 — Phase 1 shipped (2 fixes, 1 commit, tests pass)
 
 Progress: [░░░░░░░░░░░░░░░░░░] 0%
 
@@ -43,12 +43,12 @@ Progress: [░░░░░░░░░░░░░░░░░░] 0%
 
 ### Decisions
 
-- [Roadmap]: Restructured from 4 phases (10 plans in Phase 1) → 7 smaller phases (2-4 plans each)
-- [Roadmap]: Each phase independently shippable, max 4 plans
-- [Roadmap]: Phase 1 = SDK config fixes (2 plans, ~2 lines each) — ship immediately
+- [Roadmap]: Restructured from 4 large phases → 7 smaller phases (max 4 plans each)
+- [Roadmap]: Each phase independently shippable, easy to test/rollback
+- [Roadmap]: Phase 1 = SDK config fixes (2 plans, ~2 lines each) — shipped immediately
+- [Phase 1]: Both fixes applied in 1 commit (`46c49c7`) — zero regression risk
 - [Roadmap]: Hybrid UX model — draft for thinking/tools, chunked for final text
 - [Roadmap]: 3 CRITICAL FIXes from issue #172 + AskUserQuestion + tool permission → Phase 3-4
-- [Roadmap]: Each phase independently shippable
 
 ### Pending Todos
 
