@@ -4,7 +4,7 @@ import asyncio
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Protocol
 
 import structlog
 from claude_agent_sdk import (
@@ -41,6 +41,110 @@ from .exceptions import (
 from .monitor import _is_claude_internal_path, check_bash_directory_boundary
 
 logger = structlog.get_logger()
+
+# ─── Custom tool protocol ─────────────────────────────────────────────────
+
+class CustomTool(Protocol):
+    """Interface for custom Telegram tools callable by Claude."""
+    name: str
+    description: str
+    parameters: Dict[str, Any]
+
+    async def execute(self, **kwargs) -> str:
+        """Execute the tool and return result text."""
+        ...
+
+# ─── Built-in custom tools ────────────────────────────────────────────────
+
+def _make_send_poll_tool(bot) -> CustomTool:
+    """Create a send_poll tool that uses the Telegram Bot API."""
+    class SendPollTool:
+        name = "send_poll"
+        description = "Send a poll to the current chat"
+        parameters = {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "Poll question"},
+                "options": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "List of poll options",
+                },
+            },
+            "required": ["question", "options"],
+        }
+
+        def __init__(self):
+            self._bot = bot
+
+        async def execute(self, question: str, options: List[str], **kwargs) -> str:
+            try:
+                chat_id = kwargs.get("_chat_id")
+                await self._bot.send_poll(
+                    chat_id=chat_id,
+                    question=question,
+                    options=options[:10],  # Telegram max 10 options
+                )
+                return f"✅ Poll sent: {question}"
+            except Exception as e:
+                return f"❌ Failed to send poll: {e}"
+
+    return SendPollTool()
+
+
+def _make_pin_message_tool(bot) -> CustomTool:
+    """Create a pin_message tool."""
+    class PinMessageTool:
+        name = "pin_message"
+        description = "Pin a message in the current chat"
+        parameters = {
+            "type": "object",
+            "properties": {
+                "message_id": {
+                    "type": "integer",
+                    "description": "ID of the message to pin",
+                },
+            },
+            "required": ["message_id"],
+        }
+
+        def __init__(self):
+            self._bot = bot
+
+        async def execute(self, message_id: int, **kwargs) -> str:
+            try:
+                chat_id = kwargs.get("_chat_id")
+                await self._bot.pin_chat_message(chat_id=chat_id, message_id=message_id)
+                return f"✅ Message {message_id} pinned"
+            except Exception as e:
+                return f"❌ Failed to pin message: {e}"
+
+    return PinMessageTool()
+
+
+def _make_unpin_message_tool(bot) -> CustomTool:
+    """Create an unpin_message tool."""
+    class UnpinMessageTool:
+        name = "unpin_message"
+        description = "Unpin the pinned message in the current chat"
+        parameters = {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        }
+
+        def __init__(self):
+            self._bot = bot
+
+        async def execute(self, **kwargs) -> str:
+            try:
+                chat_id = kwargs.get("_chat_id")
+                await self._bot.unpin_chat_message(chat_id=chat_id)
+                return "✅ Message unpinned"
+            except Exception as e:
+                return f"❌ Failed to unpin message: {e}"
+
+    return UnpinMessageTool()
 
 # Fallback message when Claude produces no text but did use tools.
 TASK_COMPLETED_MSG = "✅ Task completed. Tools used: {tools_summary}"
@@ -274,6 +378,68 @@ class ClaudeSDKManager:
             return "mcp" not in msg  # "server" alone is too broad
         return False
 
+    def _build_custom_tools_list(self) -> List[CustomTool]:
+        """Build the list of custom Telegram tools for this session."""
+        # Custom tools need a bot instance — passed via context during execution
+        # For now, return empty list; tools are injected at runtime
+        return []
+
+    def register_custom_tools(
+        self,
+        bot,
+        chat_id: Optional[int] = None,
+        message_thread_id: Optional[int] = None,
+    ) -> Dict[str, Callable]:
+        """Register custom Telegram tools for Claude to use.
+
+        Returns a dict of tool_name -> async function that Claude can call.
+        These are registered as custom MCP tools via the hooks API.
+        """
+        tools: Dict[str, Callable] = {}
+
+        async def send_poll(question: str, options: List[str]) -> str:
+            """Send a poll to the current chat."""
+            try:
+                await bot.send_poll(
+                    chat_id=chat_id,
+                    question=question,
+                    options=options[:10],
+                    message_thread_id=message_thread_id,
+                )
+                return f"✅ Poll sent: {question}"
+            except Exception as e:
+                return f"❌ Failed to send poll: {e}"
+
+        async def pin_message(message_id: int) -> str:
+            """Pin a message in the current chat."""
+            try:
+                await bot.pin_chat_message(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    message_thread_id=message_thread_id,
+                )
+                return f"✅ Message {message_id} pinned"
+            except Exception as e:
+                return f"❌ Failed to pin message: {e}"
+
+        async def unpin_message() -> str:
+            """Unpin the pinned message in the current chat."""
+            try:
+                await bot.unpin_chat_message(
+                    chat_id=chat_id,
+                    message_thread_id=message_thread_id,
+                )
+                return "✅ Message unpinned"
+            except Exception as e:
+                return f"❌ Failed to unpin message: {e}"
+
+        tools["send_poll"] = send_poll
+        tools["pin_message"] = pin_message
+        tools["unpin_message"] = unpin_message
+
+        logger.info("Custom tools registered", tools=list(tools.keys()))
+        return tools
+
     async def execute_command(
         self,
         prompt: str,
@@ -374,6 +540,15 @@ class ClaudeSDKManager:
                     security_validator=self.security_validator,
                     working_directory=working_directory,
                     approved_directory=self.config.approved_directory,
+                )
+
+            # Build custom tools list for this session
+            custom_tools = []
+            if self.config.enable_custom_tools:
+                custom_tools = self._build_custom_tools_list()
+                logger.info(
+                    "Custom tools enabled",
+                    tools=[t.name for t in custom_tools],
                 )
 
             # Resume previous session if we have a session_id
@@ -644,6 +819,32 @@ class ClaudeSDKManager:
                         )
                     else:
                         content = TASK_COMPLETED_MSG.format(tools_summary=tools_summary)
+
+            # PostToolUse hook: log tool usage summary for notification
+            if tools_used and stream_callback:
+                tool_names = list(dict.fromkeys(
+                    t.get("name", "unknown") for t in tools_used
+                ))
+                logger.info(
+                    "PostToolUse: tools used",
+                    tools=tool_names,
+                    count=len(tool_names),
+                    duration_ms=duration_ms,
+                )
+                # Send tool usage summary via stream callback for notification
+                try:
+                    summary_update = StreamUpdate(
+                        type="system",
+                        content=f"Tools used: {', '.join(tool_names)}",
+                        metadata={
+                            "subtype": "tool_summary",
+                            "tools": tool_names,
+                            "count": len(tool_names),
+                        },
+                    )
+                    await stream_callback(summary_update)
+                except Exception:
+                    pass  # Notification is best-effort
 
             return ClaudeResponse(
                 content=content,

@@ -978,6 +978,14 @@ class MessageOrchestrator:
             )
             return
 
+        # Register custom tools if enabled
+        if self.settings.enable_custom_tools:
+            claude_integration.sdk_manager.register_custom_tools(
+                bot=context.bot,
+                chat_id=chat.id,
+                message_thread_id=message_thread_id,
+            )
+
         current_dir = context.user_data.get(
             "current_directory", self.settings.approved_directory
         )

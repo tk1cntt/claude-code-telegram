@@ -94,6 +94,10 @@ class Settings(BaseSettings):
         DEFAULT_CLAUDE_MAX_COST_PER_REQUEST,
         description="Max cost per individual request (SDK budget cap)",
     )
+    enable_custom_tools: bool = Field(
+        False,
+        description="Enable custom Telegram tools (send_poll, pin_message, etc.)",
+    )
     # NOTE: When changing this list, also update docs/tools.md,
     # docs/configuration.md, .env.example,
     # src/claude/facade.py (_get_admin_instructions),
