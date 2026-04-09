@@ -167,3 +167,13 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | R8: Agentic mode parity | Phase 7 | Pending |
 
 **Mapped: 8/8 ✓** — All Active requirements assigned, no orphans.
+
+### Phase 07.1: Forward unrecognized slash commands to Claude CLI (INSERTED)
+
+**Goal:** [Urgent work - to be planned]
+**Requirements**: TBD
+**Depends on:** Phase 7
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 07.1 to break down)
