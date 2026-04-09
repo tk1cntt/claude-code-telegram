@@ -150,7 +150,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 3. Interactive UX | 2/2 | ✅ Complete | 2026-04-09 |
 | 4. Reliability | 2/2 | ✅ Complete | 2026-04-09 |
 | 5. Plan/Act Mode + Interrupt | 4/4 | ✅ Complete | 2026-04-09 |
-| 6. Hooks + Custom Tools | 0/4 | Not started | - |
+| 6. Hooks + Custom Tools | 4/4 | ✅ Complete | 2026-04-09 |
 | 7. Auth Flow + Agentic Parity | 0/3 | Not started | - |
 
 ## Coverage validation
