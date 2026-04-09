@@ -66,6 +66,11 @@ class Settings(BaseSettings):
         False,
         description="Allow all Claude tools by bypassing tool validation checks",
     )
+    safe_mode: bool = Field(
+        True,
+        description="Enable security validations (path, bash, tool checks). "
+        "Set False to disable all bot-side security in trusted environments.",
+    )
 
     # Claude settings
     claude_binary_path: Optional[str] = Field(

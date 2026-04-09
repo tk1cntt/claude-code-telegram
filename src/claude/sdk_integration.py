@@ -498,6 +498,11 @@ class ClaudeSDKManager:
                     "WebSearch",
                 ]
                 logger.info("Plan mode enabled — all execution tools disallowed")
+            elif not self.config.safe_mode:
+                # SAFE_MODE=off: no tool restrictions, no validation
+                sdk_allowed_tools = None
+                sdk_disallowed_tools = None
+                logger.info("SAFE_MODE=off — all tool validation disabled")
             elif self.config.disable_tool_validation:
                 sdk_allowed_tools = None
                 sdk_disallowed_tools = None
@@ -535,7 +540,8 @@ class ClaudeSDKManager:
                 )
 
             # Wire can_use_tool callback for preventive tool validation
-            if self.security_validator:
+            # Skip entirely when SAFE_MODE=off
+            if self.security_validator and self.config.safe_mode:
                 options.can_use_tool = _make_can_use_tool_callback(
                     security_validator=self.security_validator,
                     working_directory=working_directory,
