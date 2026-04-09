@@ -57,7 +57,7 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. AskUserQuestion tool calls hiển thị inline keyboard với các options trên Telegram
   2. User chọn option → bot gửi tool response lại cho Claude → Claude tiếp tục
-  3. Tool permission: `can_use_tool` chỉ deny khi vi phạm security (path traversal, boundary) — KHÔNG yêu cầu user approve cho tool bình thường
+  3. Tool permission: `can_use_tool` chỉ deny khi vi phạm security (path traversal, dangerous commands) — KHÔNG yêu cầu user approve cho tool bình thường
   4. Timeout 30s nếu user không phản hồi AskUserQuestion → notify Claude
   5. Không regression: classic mode vẫn hoạt động bình thường, YOLO flow không bị chặn
 **Plans**: TBD
@@ -113,13 +113,13 @@ Plans:
   3. Custom tools xuất hiện trong danh sách available tools của Claude
   4. PreToolUse hook chỉ dùng cho **security rules** (path validation, dangerous commands) — NOT user approval
   5. Không regression: classic mode vẫn hoạt động bình thường, YOLO flow không bị chặn
-**Plans**: TBD
+**Plans**: 4 plans
 
 Plans:
-- [ ] 06-01: Hook system core — PreToolUse/PostToolUse registration và execution pipeline
-- [ ] 06-02: Hook notifications — gửi Telegram notification khi tool used
-- [ ] 06-03: Custom tools registration — register Telegram-specific tools với SDK
-- [ ] 06-04: Hook-custom tool integration — hooks intercept cả custom tools
+- [ ] 06-01: Hook system core — PreToolUse/PostToolUse registration via SDK hooks API, security validation + logging, wired into ClaudeAgentOptions
+- [ ] 06-02: Hook notifications — debounced Telegram summary after tool turn, verbose-level control, secret redaction
+- [ ] 06-03: Custom tools registration — send_poll, pin_message, unpin_message with input validation, TelegramToolRegistry, SDK allowed_tools integration
+- [ ] 06-04: Hook-custom tool integration — PreToolUse validates custom tool inputs, PostToolUse logs custom tools, end-to-end pipeline tests
 
 ### Phase 7: Auth Flow + Agentic Parity
 **Goal:** Authentication UX mượt mà, agentic mode đầy đủ capabilities như classic
@@ -153,7 +153,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 6. Hooks + Custom Tools | 0/4 | Not started | - |
 | 7. Auth Flow + Agentic Parity | 0/3 | Not started | - |
 
-## Coverage Validation
+## Coverage validation
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
