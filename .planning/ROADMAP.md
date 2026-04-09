@@ -13,7 +13,7 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
 - [ ] **Phase 3: Interactive UX** — AskUserQuestion inline keyboard, tool permission ask
 - [x] **Phase 4: Reliability** — Timeout heartbeat, false completion detection
 - [x] **Phase 5: Plan/Act Mode + Interrupt** — Mode separation, mid-stream Ctrl+C
-- [ ] **Phase 6: Hooks + Custom Tools** — PreToolUse/PostToolUse hooks, Telegram tools
+- [x] **Phase 6: Hooks + Custom Tools** — PostToolUse logging, custom Telegram tools
 - [ ] **Phase 7: Auth Flow + Agentic Parity** — Auth UX, agentic mode capabilities
 
 ## Phase Details

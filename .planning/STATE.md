@@ -9,10 +9,10 @@ See: .planning/PROJECT.md (updated 2026-04-09)
 
 ## Current Position
 
-Phase: 2 of 7 (Streaming Core)
-Plan: 0 of 4 in current phase
-Status: Phase 1 complete ✅ — Ready for Phase 2
-Last activity: 2026-04-09 — Phase 1 shipped (2 fixes, 1 commit, tests pass)
+Phase: 7 of 7 (Auth Flow + Agentic Parity)
+Plan: 0 of 3 in current phase
+Status: Phase 6 complete ✅ — Ready for Phase 7
+Last activity: 2026-04-09 — Phase 6 shipped (PostToolUse hook, custom tools)
 
 Progress: [░░░░░░░░░░░░░░░░░░] 0%
 
