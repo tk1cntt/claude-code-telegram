@@ -27,7 +27,9 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
   5. **CRITICAL FIX**: Claude AskUserQuestion tool hiển thị inline keyboard cho user chọn trên Telegram
   6. **CRITICAL FIX**: Tool permission requests — user được hỏi approve/deny thay vì silent deny
   7. **CRITICAL FIX**: Thinking blocks phân biệt rõ ràng với normal text (🧠 indicator, style khác)
-  8. Không regression: classic mode vẫn hoạt động bình thường
+  8. **CRITICAL FIX**: Timeout >300s — user nhận status updates mỗi 30s biết bot vẫn chạy, timeout configurable
+  9. **CRITICAL FIX**: "Task completed" chính xác — verify tool output, phân biệt success/no-output/error
+  10. Không regression: classic mode vẫn hoạt động bình thường
 **Plans**: TBD
 
 Plans:
@@ -37,6 +39,8 @@ Plans:
 - [ ] 01-04: **Fix AskUserQuestion tool** — intercept `AskUserQuestion` tool calls trong stream handler, hiển thị inline keyboard với options, chờ user chọn → gửi tool response lại cho Claude
 - [ ] 01-05: **Fix tool permission ask** — sửa `can_use_tool` callback: thay vì silent deny, gửi `ToolApprovalRequest` event → hiển thị inline keyboard "Approve/Deny" → chờ user response với timeout
 - [ ] 01-06: Chunked final output — chia final text thành chunks, gửi riêng biệt
+- [ ] 01-07: **Fix 300s timeout UX** — (a) Heartbeat status updates mỗi 30s cho user biết bot vẫn chạy, (b) Configurable timeout qua `.env` (tăng lên 900s), (c) Progress indicator khi tool đang chạy lâu
+- [ ] 01-08: **Fix false "Task completed"** — (a) Verify tool output trước khi báo success, (b) Phân biệt "completed with output" vs "completed but no output" vs "completed with errors", (c) Post-task file verification cho Write/Bash tools
 
 ### Phase 2: Plan/Act Mode + Interrupt
 **Goal:** Tách biệt plan/act mode rõ ràng, user có thể interrupt bất cứ lúc nào như Ctrl+C
@@ -99,7 +103,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Real-time Streaming Core | 0/6 | Not started | - |
+| 1. Real-time Streaming Core | 0/8 | Not started | - |
 | 2. Plan/Act Mode + Interrupt | 0/4 | Not started | - |
 | 3. Hooks + Custom Tools | 0/4 | Not started | - |
 | 4. Auth Flow + Agentic Parity | 0/3 | Not started | - |

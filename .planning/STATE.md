@@ -54,6 +54,8 @@ None yet.
 - **AskUserQuestion tool**: Claude sends tool call → bot doesn't display inline keyboard → Claude waits indefinitely (Phase 1 plan 01-04)
 - **Tool permission silent deny**: `can_use_tool` denies without notifying user (Phase 1 plan 01-05)
 - **Thinking blocks merged with text**: `_handle_stream_message` gộp ThinkingBlock vào text_parts, không phân biệt (Phase 1 plan 01-02)
+- **300s timeout — no feedback**: User sees "Processing..." for 5 mins with no status updates (#172) (Phase 1 plan 01-07)
+- **False "Task completed"**: Reports ✅ even when tools produced no output — Claude hallucinates success (#172) (Phase 1 plan 01-08)
 
 ## Session Continuity
 
