@@ -323,13 +323,20 @@ class MessageOrchestrator:
         # Commands
         handlers = [
             ("start", self.agentic_start),
+            ("help", command.help_command),
             ("new", self.agentic_new),
             ("status", self.agentic_status),
             ("verbose", self.agentic_verbose),
             ("repo", self.agentic_repo),
-            ("restart", command.restart_command),
+            ("cd", command.change_directory),
+            ("pwd", command.print_working_directory),
+            ("projects", command.show_projects),
+            ("export", command.export_session),
+            ("actions", command.quick_actions),
+            ("git", command.git_command),
             ("plan", command.plan_command),
             ("act", command.act_command),
+            ("restart", command.restart_command),
         ]
         if self.settings.enable_project_threads:
             handlers.append(("sync_threads", command.sync_threads))
@@ -460,10 +467,17 @@ class MessageOrchestrator:
         if self.settings.agentic_mode:
             commands = [
                 BotCommand("start", "Start the bot"),
+                BotCommand("help", "Show available commands"),
                 BotCommand("new", "Start a fresh session"),
                 BotCommand("status", "Show session status"),
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
                 BotCommand("repo", "List repos / switch workspace"),
+                BotCommand("cd", "Change directory"),
+                BotCommand("pwd", "Show current directory"),
+                BotCommand("projects", "Show all projects"),
+                BotCommand("export", "Export current session"),
+                BotCommand("actions", "Show quick actions"),
+                BotCommand("git", "Git repository commands"),
                 BotCommand("plan", "Enter plan mode (think only, no tools)"),
                 BotCommand("act", "Exit plan mode (execute tools normally)"),
                 BotCommand("restart", "Restart the bot"),
@@ -1023,8 +1037,19 @@ class MessageOrchestrator:
             interrupt_event=interrupt_event,
         )
 
+        # Register custom tools if enabled
+        if self.settings.enable_custom_tools:
+            claude_integration.sdk_manager.register_custom_tools(
+                bot=context.bot,
+                chat_id=chat.id,
+                message_thread_id=self._extract_thread_id(update),
+            )
+
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
+
+        # Check plan mode
+        plan_mode = bool(context.user_data.get("plan_mode"))
 
         success = True
         try:
@@ -1036,6 +1061,7 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 interrupt_event=interrupt_event,
+                plan_mode=plan_mode,
             )
 
             # New session created successfully — clear the one-shot flag

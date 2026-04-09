@@ -82,8 +82,9 @@ def deps():
     }
 
 
-def test_agentic_registers_8_commands(agentic_settings, deps):
-    """Agentic mode registers start, new, status, verbose, repo, plan, act, restart commands."""
+def test_agentic_registers_15_commands(agentic_settings, deps):
+    """Agentic mode registers start, help, new, status, verbose, repo, cd, pwd,
+    projects, export, actions, git, plan, act, restart commands."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     app = MagicMock()
     app.add_handler = MagicMock()
@@ -100,12 +101,19 @@ def test_agentic_registers_8_commands(agentic_settings, deps):
     ]
     commands = [h[0][0].commands for h in cmd_handlers]
 
-    assert len(cmd_handlers) == 8
+    assert len(cmd_handlers) == 15
     assert frozenset({"start"}) in commands
+    assert frozenset({"help"}) in commands
     assert frozenset({"new"}) in commands
     assert frozenset({"status"}) in commands
     assert frozenset({"verbose"}) in commands
     assert frozenset({"repo"}) in commands
+    assert frozenset({"cd"}) in commands
+    assert frozenset({"pwd"}) in commands
+    assert frozenset({"projects"}) in commands
+    assert frozenset({"export"}) in commands
+    assert frozenset({"actions"}) in commands
+    assert frozenset({"git"}) in commands
     assert frozenset({"plan"}) in commands
     assert frozenset({"act"}) in commands
     assert frozenset({"restart"}) in commands
@@ -158,14 +166,16 @@ def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
 
 
 async def test_agentic_bot_commands(agentic_settings, deps):
-    """Agentic mode returns 13 bot commands (6 core + plan/act + 5 vault)."""
+    """Agentic mode returns 20 bot commands (15 core + 5 vault)."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     commands = await orchestrator.get_bot_commands()
 
-    assert len(commands) == 13
+    assert len(commands) == 20
     cmd_names = [c.command for c in commands]
     assert cmd_names == [
-        "start", "new", "status", "verbose", "repo", "plan", "act", "restart",
+        "start", "help", "new", "status", "verbose", "repo",
+        "cd", "pwd", "projects", "export", "actions", "git",
+        "plan", "act", "restart",
         "today", "closeday", "capture", "schedule", "context",
     ]
 
