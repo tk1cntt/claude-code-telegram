@@ -14,7 +14,7 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
 - [x] **Phase 4: Reliability** — Timeout heartbeat, false completion detection
 - [x] **Phase 5: Plan/Act Mode + Interrupt** — Mode separation, mid-stream Ctrl+C
 - [x] **Phase 6: Hooks + Custom Tools** — PostToolUse logging, custom Telegram tools
-- [ ] **Phase 7: Auth Flow + Agentic Parity** — Auth UX, agentic mode capabilities
+- [x] **Phase 7: Auth Flow + Agentic Parity** — Agentic commands, custom tools, plan mode
 
 ## Phase Details
 
@@ -151,7 +151,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Reliability | 2/2 | ✅ Complete | 2026-04-09 |
 | 5. Plan/Act Mode + Interrupt | 4/4 | ✅ Complete | 2026-04-09 |
 | 6. Hooks + Custom Tools | 4/4 | ✅ Complete | 2026-04-09 |
-| 7. Auth Flow + Agentic Parity | 0/3 | Not started | - |
+| 7. Auth Flow + Agentic Parity | 2/2 | ✅ Complete | 2026-04-09 |
 
 ## Coverage validation
 
