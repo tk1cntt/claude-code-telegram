@@ -1260,6 +1260,30 @@ async def restart_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     os.kill(os.getpid(), signal.SIGTERM)
 
 
+async def plan_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Enter plan mode — Claude will only think and plan, no tool execution."""
+    context.user_data["plan_mode"] = True
+    await update.message.reply_text(
+        "📋 <b>Plan Mode Enabled</b>\n\n"
+        "Claude will <i>only think and plan</i> — no tools will be executed.\n\n"
+        "Use <code>/act</code> to return to normal mode.",
+        parse_mode="HTML",
+    )
+    logger.info("Plan mode enabled", user_id=update.effective_user.id)
+
+
+async def act_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Exit plan mode — Claude can execute tools normally."""
+    context.user_data["plan_mode"] = False
+    await update.message.reply_text(
+        "⚡ <b>Act Mode Enabled</b>\n\n"
+        "Claude can <i>execute all tools</i> normally.\n\n"
+        "Use <code>/plan</code> to enter plan mode.",
+        parse_mode="HTML",
+    )
+    logger.info("Act mode enabled", user_id=update.effective_user.id)
+
+
 def _format_file_size(size: int) -> str:
     """Format file size in human-readable format."""
     for unit in ["B", "KB", "MB", "GB"]:

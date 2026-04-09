@@ -328,6 +328,8 @@ class MessageOrchestrator:
             ("verbose", self.agentic_verbose),
             ("repo", self.agentic_repo),
             ("restart", command.restart_command),
+            ("plan", command.plan_command),
+            ("act", command.act_command),
         ]
         if self.settings.enable_project_threads:
             handlers.append(("sync_threads", command.sync_threads))
@@ -417,6 +419,8 @@ class MessageOrchestrator:
             ("actions", command.quick_actions),
             ("git", command.git_command),
             ("restart", command.restart_command),
+            ("plan", command.plan_command),
+            ("act", command.act_command),
         ]
         if self.settings.enable_project_threads:
             handlers.append(("sync_threads", command.sync_threads))
@@ -460,6 +464,8 @@ class MessageOrchestrator:
                 BotCommand("status", "Show session status"),
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
                 BotCommand("repo", "List repos / switch workspace"),
+                BotCommand("plan", "Enter plan mode (think only, no tools)"),
+                BotCommand("act", "Exit plan mode (execute tools normally)"),
                 BotCommand("restart", "Restart the bot"),
                 # Vault commands (forwarded to Claude via _handle_unknown_command)
                 BotCommand("today", "Morning briefing and daily plan"),
@@ -486,6 +492,8 @@ class MessageOrchestrator:
                 BotCommand("export", "Export current session"),
                 BotCommand("actions", "Show quick actions"),
                 BotCommand("git", "Git repository commands"),
+                BotCommand("plan", "Enter plan mode (think only, no tools)"),
+                BotCommand("act", "Exit plan mode (execute tools normally)"),
                 BotCommand("restart", "Restart the bot"),
             ]
             if self.settings.enable_project_threads:

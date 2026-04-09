@@ -283,8 +283,14 @@ class ClaudeSDKManager:
         stream_callback: Optional[Callable[[StreamUpdate], None]] = None,
         interrupt_event: Optional[asyncio.Event] = None,
         images: Optional[List[Dict[str, str]]] = None,
+        plan_mode: bool = False,
     ) -> ClaudeResponse:
-        """Execute Claude Code command via SDK."""
+        """Execute Claude Code command via SDK.
+
+        Args:
+            plan_mode: If True, disallow all execution tools so Claude
+                only thinks and plans (no Bash, Write, Edit, etc.).
+        """
         start_time = asyncio.get_event_loop().time()
 
         logger.info(
@@ -315,9 +321,18 @@ class ClaudeSDKManager:
                     path=str(claude_md_path),
                 )
 
-            # When DISABLE_TOOL_VALIDATION=true, pass None for allowed/disallowed
-            # tools so the SDK does not restrict tool usage (e.g. MCP tools).
-            if self.config.disable_tool_validation:
+            # In plan mode, disallow ALL execution tools so Claude only
+            # thinks and produces text plans without executing anything.
+            if plan_mode:
+                sdk_allowed_tools = None
+                sdk_disallowed_tools = [
+                    "Bash", "Write", "Edit", "create_file", "edit_file",
+                    "read_file", "Glob", "Grep", "LS", "Task", "TaskOutput",
+                    "MultiEdit", "NotebookRead", "NotebookEdit", "WebFetch",
+                    "WebSearch",
+                ]
+                logger.info("Plan mode enabled — all execution tools disallowed")
+            elif self.config.disable_tool_validation:
                 sdk_allowed_tools = None
                 sdk_disallowed_tools = None
             else:

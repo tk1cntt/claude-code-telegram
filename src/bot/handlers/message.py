@@ -527,6 +527,9 @@ async def handle_text_message(
 
         heartbeat_task = asyncio.create_task(_status_heartbeat())
 
+        # Check plan mode toggle
+        plan_mode = bool(context.user_data.get("plan_mode"))
+
         # Run Claude command
         try:
             claude_response = await claude_integration.run_command(
@@ -536,6 +539,7 @@ async def handle_text_message(
                 session_id=session_id,
                 on_stream=stream_handler,
                 force_new=force_new,
+                plan_mode=plan_mode,
             )
 
             # New session created successfully — clear the one-shot flag
