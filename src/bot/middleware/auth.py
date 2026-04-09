@@ -29,6 +29,12 @@ async def auth_middleware(handler: Callable, event: Any, data: Dict[str, Any]) -
         logger.warning("No user information in update")
         return
 
+    # Skip auth for group chats — group users are gated by allowed_group_users
+    # in the group_mention handler itself
+    chat = event.effective_chat
+    if chat and chat.type in ("group", "supergroup"):
+        return await handler(event, data)
+
     # Get dependencies from context
     auth_manager = data.get("auth_manager")
     audit_logger = data.get("audit_logger")

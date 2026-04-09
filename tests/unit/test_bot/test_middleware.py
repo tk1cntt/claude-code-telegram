@@ -267,3 +267,112 @@ def test_estimate_message_cost_handles_none_text() -> None:
     cost = estimate_message_cost(event)
 
     assert cost >= 0.01
+
+
+class TestGroupChatAuthBypass:
+    """Verify auth middleware skips authentication for group/supergroup chats.
+
+    Phase 07.2: Group @mention response with allowed user IDs.
+    Group chats bypass auth_middleware; handler enforces allowed_group_users.
+    """
+
+    async def test_group_chat_bypass_auth(self, bot, mock_update, mock_context):
+        """Group chat messages bypass auth middleware without checking auth_manager."""
+        from src.bot.middleware.auth import auth_middleware
+
+        mock_update.effective_chat = MagicMock()
+        mock_update.effective_chat.type = "group"
+
+        auth_manager = MagicMock()
+        bot.deps["auth_manager"] = auth_manager
+
+        wrapper = bot._create_middleware_handler(auth_middleware)
+        await wrapper(mock_update, mock_context)
+
+        auth_manager.is_authenticated.assert_not_called()
+
+    async def test_supergroup_chat_bypass_auth(self, bot, mock_update, mock_context):
+        """Supergroup chat messages bypass auth middleware without checking auth_manager."""
+        from src.bot.middleware.auth import auth_middleware
+
+        mock_update.effective_chat = MagicMock()
+        mock_update.effective_chat.type = "supergroup"
+
+        auth_manager = MagicMock()
+        bot.deps["auth_manager"] = auth_manager
+
+        wrapper = bot._create_middleware_handler(auth_middleware)
+        await wrapper(mock_update, mock_context)
+
+        auth_manager.is_authenticated.assert_not_called()
+
+    async def test_private_chat_still_requires_auth(
+        self, bot, mock_update, mock_context
+    ):
+        """Private chat messages still require authentication."""
+        from src.bot.middleware.auth import auth_middleware
+
+        mock_update.effective_chat = MagicMock()
+        mock_update.effective_chat.type = "private"
+
+        auth_manager = MagicMock()
+        auth_manager.is_authenticated.return_value = False
+        auth_manager.authenticate_user = AsyncMock(return_value=False)
+        bot.deps["auth_manager"] = auth_manager
+
+        audit_logger = AsyncMock()
+        bot.deps["audit_logger"] = audit_logger
+
+        wrapper = bot._create_middleware_handler(auth_middleware)
+
+        with pytest.raises(ApplicationHandlerStop):
+            await wrapper(mock_update, mock_context)
+
+        mock_update.effective_message.reply_text.assert_called_once()
+        call_args = mock_update.effective_message.reply_text.call_args
+        assert "Authentication" in call_args[0][0] or "not authorized" in call_args[0][0].lower()
+
+    async def test_private_chat_authenticated_passes(
+        self, bot, mock_update, mock_context
+    ):
+        """Authenticated private chat messages pass through to handler."""
+        from src.bot.middleware.auth import auth_middleware
+
+        mock_update.effective_chat = MagicMock()
+        mock_update.effective_chat.type = "private"
+
+        auth_manager = MagicMock()
+        auth_manager.is_authenticated.return_value = True
+        auth_manager.refresh_session.return_value = True
+        auth_manager.get_session.return_value = MagicMock(auth_provider="whitelist")
+        bot.deps["auth_manager"] = auth_manager
+
+        wrapper = bot._create_middleware_handler(auth_middleware)
+        await wrapper(mock_update, mock_context)
+
+        # No ApplicationHandlerStop raised — handler was called
+        mock_update.effective_message.reply_text.assert_not_called()
+
+    async def test_effective_chat_none_falls_through(
+        self, bot, mock_update, mock_context
+    ):
+        """When effective_chat is None, middleware falls through to auth check."""
+        from src.bot.middleware.auth import auth_middleware
+
+        mock_update.effective_chat = None
+
+        auth_manager = MagicMock()
+        auth_manager.is_authenticated.return_value = False
+        auth_manager.authenticate_user = AsyncMock(return_value=False)
+        bot.deps["auth_manager"] = auth_manager
+
+        audit_logger = AsyncMock()
+        bot.deps["audit_logger"] = audit_logger
+
+        wrapper = bot._create_middleware_handler(auth_middleware)
+
+        with pytest.raises(ApplicationHandlerStop):
+            await wrapper(mock_update, mock_context)
+
+        # Auth was checked (not bypassed)
+        auth_manager.is_authenticated.assert_called_once()
