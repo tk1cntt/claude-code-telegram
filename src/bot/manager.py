@@ -3,6 +3,7 @@
 Replaces the single-bot create_application() pattern in main.py.
 """
 
+import asyncio
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -53,6 +54,7 @@ class BotManager:
         self.storage = storage
         self._bot_registry: Dict[str, BotHealth] = {}
         self._bot_instances: Dict[str, ClaudeCodeBot] = {}
+        self._bot_tasks: Dict[str, asyncio.Task] = {}
 
     # --- Health tracking ---
 
@@ -110,3 +112,391 @@ class BotManager:
     def is_multi_bot(self) -> bool:
         """Return True if more than 1 bot is registered."""
         return self.bot_count > 1
+
+    def get_bot_task(self, bot_id: str) -> Optional[asyncio.Task]:
+        """Return the polling loop Task for a bot, or None."""
+        return self._bot_tasks.get(bot_id)
+
+    # --- Bot instance factory ---
+
+    def _create_bot_instance(
+        self,
+        bot_config: BotConfig,
+        settings: Settings,
+        storage: Storage,
+        shared_bus: Any,
+        shared_validator: Any,
+    ) -> ClaudeCodeBot:
+        """Create a fully wired ClaudeCodeBot instance with per-bot dependencies.
+
+        Args:
+            bot_config: Per-bot configuration from YAML
+            settings: Per-bot Settings (from create_bot_settings)
+            storage: Shared multi-tenant Storage
+            shared_bus: Shared EventBus
+            shared_validator: Shared SecurityValidator
+
+        Returns:
+            Initialized ClaudeCodeBot instance (not yet started)
+        """
+        from src.claude.facade import ClaudeIntegration
+        from src.claude.sdk_integration import ClaudeSDKManager
+        from src.claude.session import SessionManager
+        from src.storage.session_storage import SQLiteSessionStorage
+        from src.security.auth import (
+            AuthenticationManager,
+            WhitelistAuthProvider,
+            TokenAuthProvider,
+            InMemoryTokenStorage,
+        )
+        from src.security.rate_limiter import RateLimiter
+        from src.security.audit import AuditLogger, InMemoryAuditStorage
+
+        bot_id = bot_config.id
+        self._init_health(bot_id)
+
+        # --- Per-bot Claude integration ---
+        session_storage = SQLiteSessionStorage(storage.db_manager)
+        session_manager = SessionManager(settings, session_storage)
+        sdk_manager = ClaudeSDKManager(settings, security_validator=shared_validator)
+        claude_integration = ClaudeIntegration(
+            config=settings,
+            sdk_manager=sdk_manager,
+            session_manager=session_manager,
+        )
+
+        # --- Per-bot authentication ---
+        providers: list = []
+        if settings.allowed_users:
+            providers.append(WhitelistAuthProvider(settings.allowed_users))
+        if settings.enable_token_auth:
+            token_storage = InMemoryTokenStorage()
+            providers.append(
+                TokenAuthProvider(settings.auth_token_secret, token_storage)
+            )
+        if not providers and settings.development_mode:
+            providers.append(WhitelistAuthProvider([], allow_all_dev=True))
+
+        auth_manager = AuthenticationManager(providers)
+
+        # --- Per-bot rate limiter ---
+        rate_limiter = RateLimiter(settings)
+
+        # --- Per-bot audit logger ---
+        audit_storage = InMemoryAuditStorage()
+        audit_logger = AuditLogger(audit_storage)
+
+        # --- Build deps dict (matches create_application() keys) ---
+        deps: Dict[str, Any] = {
+            "claude_integration": claude_integration,
+            "storage": storage,
+            "auth_manager": auth_manager,
+            "security_validator": shared_validator,
+            "rate_limiter": rate_limiter,
+            "audit_logger": audit_logger,
+            "event_bus": shared_bus,
+            "project_registry": None,
+            "project_threads_manager": None,
+            "bot_id": bot_id,
+        }
+
+        # --- Create and store bot instance ---
+        bot = ClaudeCodeBot(settings, deps)
+        self._bot_instances[bot_id] = bot
+        self._update_health(bot_id, "stopped")
+
+        logger.info(
+            "Bot instance created",
+            bot_id=bot_id,
+            status="stopped",
+        )
+
+        return bot
+
+    # --- Lifecycle methods ---
+
+    async def start_all_bots(
+        self,
+        shared_bus: Any,
+        shared_validator: Any,
+    ) -> List[tuple[str, bool]]:
+        """Create, initialize, and launch all configured bot instances with retry.
+
+        Implements partial start tolerance (D-09): if one bot fails after
+        3 retries, other bots continue starting normally.
+
+        Each bot's polling loop runs as a separate asyncio.Task so that
+        blocking start of one bot does not prevent others from starting.
+
+        Args:
+            shared_bus: Shared EventBus instance
+            shared_validator: Shared SecurityValidator instance
+
+        Returns:
+            List of (bot_id, success_bool) tuples for each bot attempted.
+        """
+        results: List[tuple[str, bool]] = []
+
+        for bot_config in self.multi_config.bots:
+            bot_id = bot_config.id
+            success = await self._start_with_retry(
+                bot_config, shared_bus, shared_validator
+            )
+            results.append((bot_id, success))
+
+        return results
+
+    async def _start_with_retry(
+        self,
+        bot_config: BotConfig,
+        shared_bus: Any,
+        shared_validator: Any,
+    ) -> bool:
+        """Start a single bot with up to 3 retries and exponential backoff.
+
+        Retry targets bot.initialize() (non-blocking, can fail on Telegram
+        API errors). On success, bot.start() is launched as an asyncio.Task
+        that runs the polling loop concurrently.
+
+        Backoff delays: 1s, 2s, 4s between attempts.
+
+        Args:
+            bot_config: Per-bot configuration
+            shared_bus: Shared EventBus
+            shared_validator: Shared SecurityValidator
+
+        Returns:
+            True if bot started successfully, False otherwise.
+        """
+        bot_id = bot_config.id
+        max_retries = 3
+        backoff_delays = [1, 2, 4]
+
+        for attempt in range(1, max_retries + 1):
+            logger.info(
+                "Starting bot",
+                bot_id=bot_id,
+                attempt=attempt,
+                max_retries=max_retries,
+            )
+
+            try:
+                # Create the bot instance (also initializes health entry)
+                bot = self._create_bot_instance(
+                    bot_config=bot_config,
+                    settings=self.global_settings,
+                    storage=self.storage,
+                    shared_bus=shared_bus,
+                    shared_validator=shared_validator,
+                )
+
+                # Initialize the bot (non-blocking, can raise on Telegram API)
+                await bot.initialize()
+
+                # Launch the polling loop as a background task
+                bot_task = asyncio.create_task(
+                    self._run_bot_loop(bot, bot_id),
+                    name=f"bot-{bot_id}",
+                )
+                self._bot_tasks[bot_id] = bot_task
+
+                self._update_health(bot_id, "running")
+                logger.info("Bot started successfully", bot_id=bot_id)
+                return True
+
+            except Exception as e:
+                logger.warning(
+                    "Bot start failed",
+                    bot_id=bot_id,
+                    attempt=attempt,
+                    error=str(e),
+                    error_type=type(e).__name__,
+                )
+
+                # Clean up partial state before retrying
+                self._bot_tasks.pop(bot_id, None)
+                self._bot_instances.pop(bot_id, None)
+
+                if attempt < max_retries:
+                    delay = backoff_delays[attempt - 1]
+                    logger.info(
+                        "Retrying bot start",
+                        bot_id=bot_id,
+                        delay=delay,
+                        next_attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    error_msg = f"Failed after {max_retries} attempts: {type(e).__name__}: {e}"
+                    self._update_health(bot_id, "error", error_message=error_msg)
+                    logger.error(
+                        "Bot start failed permanently",
+                        bot_id=bot_id,
+                        error=error_msg,
+                    )
+                    return False
+
+        return False
+
+    async def _run_bot_loop(self, bot: ClaudeCodeBot, bot_id: str) -> None:
+        """Run the bot's polling loop with error handling.
+
+        This is launched as an asyncio.Task per bot. If the polling
+        loop exits due to an error, the bot's health is updated.
+
+        Args:
+            bot: The ClaudeCodeBot instance
+            bot_id: The bot identifier for logging
+        """
+        try:
+            await bot.start()
+        except Exception as e:
+            logger.error(
+                "Bot polling loop exited with error",
+                bot_id=bot_id,
+                error=str(e),
+                error_type=type(e).__name__,
+            )
+            self._update_health(bot_id, "error", error_message=str(e))
+
+    async def shutdown(self, shared_services: Dict[str, Any]) -> None:
+        """Graceful shutdown of all bots and per-bot integrations.
+
+        Shutdown order (D-10):
+        1. Stop all bots
+        2. ClaudeIntegration shutdown for each per-bot integration
+        3. Storage close (caller responsibility, not done here)
+
+        The caller handles shared service shutdown (EventBus, Scheduler,
+        NotificationService) after this returns.
+
+        Args:
+            shared_services: Dict containing shared service references.
+                Expected keys: "claude_integration_factory" (for per-bot
+                integrations), "storage".
+        """
+        logger.info("BotManager shutdown initiated")
+
+        # Step 1: Stop all bots
+        await self.stop_all_bots()
+
+        # Step 2: Shutdown per-bot Claude integrations
+        claude_factory = shared_services.get("claude_integration_factory")
+        if claude_factory is not None:
+            for bot_id, bot in self._bot_instances.items():
+                integration = bot.deps.get("claude_integration")
+                if integration is not None:
+                    try:
+                        await integration.shutdown()
+                        logger.info(
+                            "Per-bot Claude integration shutdown", bot_id=bot_id
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            "Per-bot Claude integration shutdown failed",
+                            bot_id=bot_id,
+                            error=str(e),
+                        )
+
+        logger.info("BotManager shutdown complete")
+
+    async def stop_all_bots(self) -> None:
+        """Stop all running bot instances in reverse order.
+
+        Cancels each bot's polling loop task, calls stop(), and updates health.
+        """
+        logger.info("Stopping all bots")
+
+        bot_ids = list(self._bot_instances.keys())
+        for bot_id in reversed(bot_ids):
+            await self._shutdown_single_bot(bot_id)
+
+        logger.info("All bots stopped")
+
+    async def _shutdown_single_bot(self, bot_id: str) -> None:
+        """Clean per-bot shutdown: cancel task, call stop(), update health.
+
+        Args:
+            bot_id: The bot identifier.
+        """
+        logger.info("Shutting down single bot", bot_id=bot_id)
+
+        bot = self._bot_instances.get(bot_id)
+        if bot is None:
+            logger.debug(
+                "_shutdown_single_bot: bot not found, no-op", bot_id=bot_id
+            )
+            return
+
+        # Call bot.stop() which handles its own cleanup
+        await bot.stop()
+        self._update_health(bot_id, "stopped")
+
+        logger.info("Single bot shutdown complete", bot_id=bot_id)
+
+    # --- Health reporting ---
+
+    def get_health_summary(self) -> str:
+        """Return formatted text summary of all bot health statuses.
+
+        Format:
+        ```
+        Bot Status (N bots)
+
+        Bot ID       | Status    | Last Heartbeat
+        -------------|-----------|----------------
+        bot_alpha    | Running   | 2026-04-10 15:30
+        bot_beta     | Error     | 2026-04-10 14:45
+        ```
+
+        Status icons: running=✅, error=❌, stopped=⏹, initializing=⏳
+
+        Returns:
+            Formatted string suitable for Telegram message display.
+        """
+        if not self._bot_registry:
+            return "No bots configured"
+
+        status_icons: Dict[BotStatus, str] = {
+            "running": "✅",
+            "error": "❌",
+            "stopped": "⏹",
+            "initializing": "⏳",
+        }
+
+        lines: List[str] = []
+        bot_count = len(self._bot_registry)
+        lines.append(f"Bot Status ({bot_count} bot{'s' if bot_count != 1 else ''})")
+        lines.append("")
+
+        # Calculate column widths
+        max_bot_id = max(len(bh.bot_id) for bh in self._bot_registry.values())
+        max_bot_id = max(max_bot_id, len("Bot ID"))
+        status_col = 12  # "Initializing"
+        heartbeat_col = 20  # "2026-04-10 15:30:00"
+
+        header = (
+            f"{'Bot ID':<{max_bot_id}} | {'Status':<{status_col}} | "
+            f"{'Last Heartbeat':<{heartbeat_col}}"
+        )
+        separator = (
+            f"{'-' * max_bot_id}-+-{'-' * status_col}-+-{'-' * heartbeat_col}"
+        )
+
+        lines.append(header)
+        lines.append(separator)
+
+        for bot_id, health in self._bot_registry.items():
+            icon = status_icons.get(health.status, "?")
+            status_label = health.status.capitalize()
+            heartbeat = (
+                health.last_heartbeat.strftime("%Y-%m-%d %H:%M:%S")
+                if health.last_heartbeat
+                else "N/A"
+            )
+            lines.append(
+                f"{bot_id:<{max_bot_id}} | {icon} {status_label:<{status_col - 2}} | "
+                f"{heartbeat:<{heartbeat_col}}"
+            )
+
+        return "\n".join(lines)

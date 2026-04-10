@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from src.claude import (
 )
 from src.claude.sdk_integration import ClaudeSDKManager
 from src.config.features import FeatureFlags
+from src.config.loader import is_multi_bot_mode, load_all_bot_configs
 from src.config.settings import Settings
 from src.events.bus import EventBus
 from src.events.handlers import AgentHandler
@@ -98,6 +100,20 @@ async def create_application(config: Settings) -> Dict[str, Any]:
     logger.info("Creating application components")
 
     features = FeatureFlags(config)
+
+    # Check for multi-bot mode
+    if is_multi_bot_mode():
+        return await _create_multi_bot_application(config, features)
+
+    # --- Single-bot mode (existing behavior unchanged) ---
+    return await _create_single_bot_application(config, features)
+
+
+async def _create_single_bot_application(
+    config: Settings, features: FeatureFlags
+) -> Dict[str, Any]:
+    """Create application for single-bot mode (original behavior)."""
+    logger = structlog.get_logger()
 
     # Initialize storage system
     storage = Storage(config.database_url)
@@ -181,6 +197,7 @@ async def create_application(config: Settings) -> Dict[str, Any]:
         "event_bus": event_bus,
         "project_registry": None,
         "project_threads_manager": None,
+        "bot_id": "default",
     }
 
     bot = ClaudeCodeBot(config, dependencies)
@@ -204,8 +221,128 @@ async def create_application(config: Settings) -> Dict[str, Any]:
     }
 
 
+async def _create_multi_bot_application(
+    config: Settings, features: FeatureFlags
+) -> Dict[str, Any]:
+    """Create application for multi-bot mode using BotManager."""
+    logger = structlog.get_logger()
+    logger.info("Creating multi-bot application")
+
+    # Load all bot configurations
+    multi_config_path = Path(os.environ["MULTI_BOT_CONFIG"])
+    global_settings, bot_settings_list = load_all_bot_configs(multi_config_path)
+
+    # Load the multi-bot YAML config
+    from src.config.multi_bot import load_multi_bot_config
+
+    multi_config = load_multi_bot_config(multi_config_path)
+
+    # Initialize shared storage system
+    storage = Storage(global_settings.database_url)
+    await storage.initialize()
+
+    # Create shared security components
+    providers = []
+
+    if global_settings.allowed_users:
+        providers.append(WhitelistAuthProvider(global_settings.allowed_users))
+
+    if global_settings.enable_token_auth:
+        token_storage = InMemoryTokenStorage()
+        providers.append(
+            TokenAuthProvider(global_settings.auth_token_secret, token_storage)
+        )
+
+    if not providers and global_settings.development_mode:
+        logger.warning(
+            "No auth providers configured"
+            " - creating development-only allow-all provider"
+        )
+        providers.append(WhitelistAuthProvider([], allow_all_dev=True))
+    elif not providers:
+        raise ConfigurationError("No authentication providers configured")
+
+    auth_manager = AuthenticationManager(providers)
+    security_validator = SecurityValidator(
+        global_settings.approved_directory,
+        disable_security_patterns=global_settings.disable_security_patterns,
+    )
+    rate_limiter = RateLimiter(global_settings)
+
+    # Create audit storage and logger
+    audit_storage = InMemoryAuditStorage()
+    audit_logger = AuditLogger(audit_storage)
+
+    # Create shared event bus
+    event_bus = EventBus()
+
+    # Event security middleware
+    event_security = EventSecurityMiddleware(
+        event_bus=event_bus,
+        security_validator=security_validator,
+        auth_manager=auth_manager,
+    )
+    event_security.register()
+
+    # Create BotManager
+    from src.bot.manager import BotManager
+
+    bot_manager = BotManager(multi_config, global_settings, storage)
+
+    # Create a single ClaudeIntegration for the shared agent handler
+    session_storage = SQLiteSessionStorage(storage.db_manager)
+    session_manager = SessionManager(global_settings, session_storage)
+    sdk_manager = ClaudeSDKManager(global_settings, security_validator=security_validator)
+    claude_integration = ClaudeIntegration(
+        config=global_settings,
+        sdk_manager=sdk_manager,
+        session_manager=session_manager,
+    )
+
+    # Agent handler — uses shared integration for non-bot-specific events
+    agent_handler = AgentHandler(
+        event_bus=event_bus,
+        claude_integration=claude_integration,
+        default_working_directory=global_settings.approved_directory,
+        default_user_id=global_settings.allowed_users[0]
+        if global_settings.allowed_users
+        else 0,
+    )
+    agent_handler.register()
+
+    logger.info(
+        "Multi-bot application components created",
+        bot_count=len(multi_config.bots),
+    )
+
+    return {
+        "bot_manager": bot_manager,
+        "storage": storage,
+        "config": global_settings,
+        "features": features,
+        "event_bus": event_bus,
+        "agent_handler": agent_handler,
+        "auth_manager": auth_manager,
+        "security_validator": security_validator,
+        "rate_limiter": rate_limiter,
+        "audit_logger": audit_logger,
+        "claude_integration": claude_integration,
+    }
+
+
 async def run_application(app: Dict[str, Any]) -> None:
     """Run the application with graceful shutdown handling."""
+    logger = structlog.get_logger()
+
+    # Check for multi-bot mode
+    if "bot_manager" in app:
+        await _run_multi_bot_application(app)
+    else:
+        await _run_single_bot_application(app)
+
+
+async def _run_single_bot_application(app: Dict[str, Any]) -> None:
+    """Run the application in single-bot mode (original behavior)."""
     logger = structlog.get_logger()
     bot: ClaudeCodeBot = app["bot"]
     claude_integration: ClaudeIntegration = app["claude_integration"]
@@ -364,6 +501,155 @@ async def run_application(app: Dict[str, Any]) -> None:
             logger.error("Error during shutdown", error=str(e))
 
         logger.info("Application shutdown complete")
+
+
+async def _run_multi_bot_application(app: Dict[str, Any]) -> None:
+    """Run the application in multi-bot mode using BotManager."""
+    logger = structlog.get_logger()
+
+    from src.bot.manager import BotManager
+
+    bot_manager: BotManager = app["bot_manager"]
+    storage: Storage = app["storage"]
+    config: Settings = app["config"]
+    features: FeatureFlags = app["features"]
+    event_bus: EventBus = app["event_bus"]
+    security_validator: SecurityValidator = app["security_validator"]
+
+    notification_service: Optional[NotificationService] = None
+    scheduler: Optional[JobScheduler] = None
+
+    # Set up signal handlers for graceful shutdown
+    shutdown_event = asyncio.Event()
+
+    def signal_handler(signum: int, frame: Any) -> None:
+        logger.info("Shutdown signal received", signal=signum)
+        shutdown_event.set()
+
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+
+    try:
+        logger.info(
+            "Starting multi-bot application",
+            bot_count=len(bot_manager.multi_config.bots),
+        )
+
+        # Start event bus first
+        await event_bus.start()
+
+        # Notification service (uses first bot's Telegram Bot instance)
+        first_bot = bot_manager.get_bot(bot_manager.get_bot_ids()[0])
+        if first_bot is not None:
+            await first_bot.initialize()
+            telegram_bot = first_bot.app.bot
+
+            notification_service = NotificationService(
+                event_bus=event_bus,
+                bot=telegram_bot,
+                default_chat_ids=config.notification_chat_ids or [],
+            )
+            notification_service.register()
+            await notification_service.start()
+
+        # Start all bots via BotManager
+        start_results = await bot_manager.start_all_bots(
+            shared_bus=event_bus,
+            shared_validator=security_validator,
+        )
+
+        # Log startup results
+        success_count = sum(1 for _, ok in start_results if ok)
+        logger.info(
+            "Bot startup complete",
+            total=len(start_results),
+            success=success_count,
+            failed=len(start_results) - success_count,
+        )
+
+        # Collect concurrent tasks: all running bot tasks + api_server + scheduler + shutdown_event
+        tasks = []
+
+        # Add already-running bot tasks (started by bot_manager.start_all_bots)
+        for bot_id in bot_manager.get_bot_ids():
+            bot_task = bot_manager.get_bot_task(bot_id)
+            if bot_task is not None:
+                tasks.append(bot_task)
+
+        # API server (if enabled)
+        if features.api_server_enabled:
+            from src.api.server import run_api_server
+
+            api_task = asyncio.create_task(
+                run_api_server(event_bus, config, storage.db_manager)
+            )
+            tasks.append(api_task)
+            logger.info("API server enabled", port=config.api_server_port)
+
+        # Scheduler (if enabled)
+        if features.scheduler_enabled:
+            scheduler = JobScheduler(
+                event_bus=event_bus,
+                db_manager=storage.db_manager,
+                default_working_directory=config.approved_directory,
+            )
+            await scheduler.start()
+            logger.info("Job scheduler enabled")
+
+        # Shutdown task
+        shutdown_task = asyncio.create_task(shutdown_event.wait())
+        tasks.append(shutdown_task)
+
+        # Wait for any task to complete or shutdown signal
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+
+        # Check completed tasks for exceptions
+        for task in done:
+            if task.cancelled():
+                continue
+            exc = task.exception()
+            if exc is not None:
+                logger.error(
+                    "Task failed",
+                    task=task.get_name(),
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
+
+        # Cancel remaining tasks
+        for task in pending:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    except Exception as e:
+        logger.error("Application error", error=str(e))
+        raise
+    finally:
+        # Ordered shutdown: scheduler -> notification -> bots -> event_bus -> storage
+        logger.info("Shutting down multi-bot application")
+
+        try:
+            if scheduler:
+                await scheduler.stop()
+            if notification_service:
+                await notification_service.stop()
+
+            # BotManager handles bot + per-bot Claude integration shutdown
+            shared_services = {
+                "claude_integration_factory": True,
+                "storage": storage,
+            }
+            await bot_manager.shutdown(shared_services)
+
+            await event_bus.stop()
+            await storage.close()
+        except Exception as e:
+            logger.error("Error during shutdown", error=str(e))
+
+        logger.info("Multi-bot application shutdown complete")
 
 
 async def main() -> None:
