@@ -550,6 +550,7 @@ class ClaudeSDKManager:
                 stderr=_stderr_callback,
                 max_buffer_size=10 * 1024 * 1024,  # 10MB — prevent overflow on large sessions
                 env=cli_env,
+                permission_mode=self.config.claude_permission_mode or None,
             )
 
             # Pass MCP server configuration if enabled

@@ -119,6 +119,13 @@ class Settings(BaseSettings):
             "Set true only if parallel execution is stable."
         ),
     )
+    claude_permission_mode: str = Field(
+        "auto",
+        description=(
+            "Claude CLI permission mode: auto, default, dontAsk, plan, "
+            "acceptEdits, bypassPermissions"
+        ),
+    )
     # NOTE: When changing this list, also update docs/tools.md,
     # docs/configuration.md, .env.example,
     # src/claude/facade.py (_get_admin_instructions),
