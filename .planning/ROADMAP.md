@@ -15,6 +15,8 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
 - [x] **Phase 5: Plan/Act Mode + Interrupt** — Mode separation, mid-stream Ctrl+C
 - [x] **Phase 6: Hooks + Custom Tools** — PostToolUse logging, custom Telegram tools
 - [x] **Phase 7: Auth Flow + Agentic Parity** — Agentic commands, custom tools, plan mode
+- [ ] **Phase 7.2: Group @mention response with allowed user IDs** (INSERTED) — Bot listens for @botname mentions in groups, responds only to allowed users
+- [ ] **Phase 8: Multi-Bot Architecture** — YAML multi-bot config, BotManager factory, storage multi-tenancy, backward compatible
 
 ## Phase Details
 
@@ -26,11 +28,11 @@ Mỗi phase độc lập ship được — bot measurable improvement sau mỗi 
   1. `max_buffer_size=10MB` được set trong `ClaudeAgentOptions` — không còn overflow error
   2. `max_budget_usd=None` khi config `claude_max_cost_per_request` trống — SDK không block chi tiêu
   3. Không regression: classic mode vẫn hoạt động bình thường
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 01-01: **Fix max_buffer_size** — Thêm `max_buffer_size=10*1024*1024` vào `ClaudeAgentOptions` trong `sdk_integration.py`
-- [ ] 01-02: **Fix max_budget_usd** — Set `max_budget_usd=config.claude_max_cost_per_request or None` thay vì luôn truyền value (0 block mọi chi tiêu)
+- [x] 01-01: **Fix max_buffer_size** — Thêm `max_buffer_size=10*1024*1024` vào `ClaudeAgentOptions` trong `sdk_integration.py`
+- [x] 01-02: **Fix max_budget_usd** — Set `max_budget_usd=config.claude_max_cost_per_request or None` thay vì luôn truyền value (0 block mọi chi tiêu)
 
 ### Phase 2: Streaming Core
 **Goal:** User thấy Claude đang làm gì real-time — thinking, tools, text — như terminal scroll
@@ -45,10 +47,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 02-01: Draft streaming engine — Upgrade DraftStreamer from sendMessageDraft to sendMessage + editMessageText pattern; create/update/finalize lifecycle; rate limiting; wire into orchestrator
-- [ ] 02-02: Thinking blocks separate display — Add `thinking` field to StreamUpdate; separate ThinkingBlock from TextBlock in `_handle_stream_message`; 🧠 indicator in progress + draft
-- [ ] 02-03: Tool call visibility — Tool input summaries with secret redaction; 🔧 indicator in progress updates; running tool state tracking in draft stream
-- [ ] 02-04: Chunked final output — `chunk_message_by_paragraphs()` utility; paragraph/code-block/sentence-aware splitting; wired into ResponseFormatter
+- [x] 02-01: Draft streaming engine — Upgrade DraftStreamer from sendMessageDraft to sendMessage + editMessageText pattern; create/update/finalize lifecycle; rate limiting; wire into orchestrator
+- [x] 02-02: Thinking blocks separate display — Add `thinking` field to StreamUpdate; separate ThinkingBlock from TextBlock in `_handle_stream_message`; 🧠 indicator in progress + draft
+- [x] 02-03: Tool call visibility — Tool input summaries with secret redaction; 🔧 indicator in progress updates; running tool state tracking in draft stream
+- [x] 02-04: Chunked final output — `chunk_message_by_paragraphs()` utility; paragraph/code-block/sentence-aware splitting; wired into ResponseFormatter
 
 ### Phase 3: Interactive UX
 **Goal:** Claude cần user confirm → bot hiển thị inline keyboard thay vì silent fail/hang
@@ -60,11 +62,11 @@ Plans:
   3. Tool permission: `can_use_tool` chỉ deny khi vi phạm security (path traversal, dangerous commands) — KHÔNG yêu cầu user approve cho tool bình thường
   4. Timeout 30s nếu user không phản hồi AskUserQuestion → notify Claude
   5. Không regression: classic mode vẫn hoạt động bình thường, YOLO flow không bị chặn
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 03-01: **Fix AskUserQuestion tool** — intercept tool calls trong stream handler, tạo inline keyboard, chờ user chọn → gửi tool response
-- [ ] 03-02: Tool permission: `can_use_tool` chỉ deny security violations — KHÔNG hỏi user approve
+- [x] 03-01: **Fix AskUserQuestion tool** — intercept tool calls trong stream handler, tạo inline keyboard, chờ user chọn → gửi tool response
+- [x] 03-02: Tool permission: `can_use_tool` chỉ deny security violations — KHÔNG hỏi user approve
 
 ### Phase 4: Reliability
 **Goal:** User luôn biết bot còn sống — task lâu không timeout silent, completion message chính xác
@@ -77,11 +79,11 @@ Plans:
   4. "Task completed" chính xác — verify tool output trước khi báo success
   5. Phân biệt rõ: "✅ Completed" vs "⚠️ No output produced" vs "❌ Completed with errors"
   6. Không regression: classic mode vẫn hoạt động bình thường
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 04-01: **Fix timeout UX** — Heartbeat status mỗi 30s, configurable timeout via .env, progress indicator cho long-running tools
-- [ ] 04-02: **Fix false completion** — Verify tool output, ToolResult error detection, post-task file check cho Write/Bash
+- [x] 04-01: **Fix timeout UX** — Heartbeat status mỗi 30s, configurable timeout via .env, progress indicator cho long-running tools
+- [x] 04-02: **Fix false completion** — Verify tool output, ToolResult error detection, post-task file check cho Write/Bash
 
 ### Phase 5: Plan/Act Mode + Interrupt
 **Goal:** Tách biệt plan/act mode rõ ràng, user có thể interrupt bất cứ lúc nào như Ctrl+C
@@ -94,13 +96,13 @@ Plans:
   4. Act mode: Claude thực thi bình thường
   5. User nhấn Stop button → Claude dừng generation gracefully, session state giữ nguyên
   6. Interrupt không làm mất context — có thể continue sau đó
-**Plans**: TBD
+**Plans**: 4 plans
 
 Plans:
-- [ ] 05-01: Plan/Act mode state management — lưu mode trong user_data, indicator UI
-- [ ] 05-02: Plan mode handler — Claude output plan without tool execution
-- [ ] 05-03: Mid-stream interrupt — stop button, graceful cancellation, session preservation
-- [ ] 05-04: Mode transition UX — notify user khi chuyển mode, inline keyboard toggle
+- [x] 05-01: Plan/Act mode state management — lưu mode trong user_data, indicator UI
+- [x] 05-02: Plan mode handler — Claude output plan without tool execution
+- [x] 05-03: Mid-stream interrupt — stop button, graceful cancellation, session preservation
+- [x] 05-04: Mode transition UX — notify user khi chuyển mode, inline keyboard toggle
 
 ### Phase 6: Hooks + Custom Tools
 **Goal:** Hook system intercept tool calls cho logging/notification, đăng ký custom Telegram tools cho Claude
@@ -116,10 +118,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 06-01: Hook system core — PreToolUse/PostToolUse registration via SDK hooks API, security validation + logging, wired into ClaudeAgentOptions
-- [ ] 06-02: Hook notifications — debounced Telegram summary after tool turn, verbose-level control, secret redaction
-- [ ] 06-03: Custom tools registration — send_poll, pin_message, unpin_message with input validation, TelegramToolRegistry, SDK allowed_tools integration
-- [ ] 06-04: Hook-custom tool integration — PreToolUse validates custom tool inputs, PostToolUse logs custom tools, end-to-end pipeline tests
+- [x] 06-01: Hook system core — PreToolUse/PostToolUse registration via SDK hooks API, security validation + logging, wired into ClaudeAgentOptions
+- [x] 06-02: Hook notifications — debounced Telegram summary after tool turn, verbose-level control, secret redaction
+- [x] 06-03: Custom tools registration — send_poll, pin_message, unpin_message with input validation, TelegramToolRegistry, SDK allowed_tools integration
+- [x] 06-04: Hook-custom tool integration — PreToolUse validates custom tool inputs, PostToolUse logs custom tools, end-to-end pipeline tests
 
 ### Phase 7: Auth Flow + Agentic Parity
 **Goal:** Authentication UX mượt mà, agentic mode đầy đủ capabilities như classic
@@ -131,17 +133,56 @@ Plans:
   3. Agentic mode hỗ trợ đủ commands như classic mode
   4. Agentic mode dùng được streaming + interrupt từ Phase 2-4
   5. Không regression: classic mode vẫn hoạt động bình thường
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 07-01: Auth flow — browser OAuth hoặc guided API key setup từ Telegram
-- [ ] 07-02: Agentic mode expansion — audit và fill gaps vs classic mode
-- [ ] 07-03: Agentic streaming integration — áp dụng streaming/interrupt vào agentic mode
+- [x] 07-01: Auth flow — browser OAuth hoặc guided API key setup từ Telegram
+- [x] 07-02: Agentic mode expansion — audit và fill gaps vs classic mode
+- [x] 07-03: Agentic streaming integration — áp dụng streaming/interrupt vào agentic mode
+
+### Phase 7.2: Group @mention response with allowed user IDs
+**Goal:** Bot lắng nghe @botname mentions trong nhóm, chỉ trả lời người dùng được phép
+**Depends on**: Phase 7
+**Requirements**: TBD
+**Success Criteria** (what must be TRUE):
+  1. Bot phản hồi @botname mentions trong group/supergroup chats
+  2. Chỉ người dùng trong `allowed_group_users` mới kích hoạt được bot
+  3. Người không được phép bị ignore silently (không reply, chỉ log)
+  4. @botname prefix bị loại bỏ trước khi gửi cho Claude
+  5. Bot luôn quote reply trong nhóm (bất kể reply_quote setting)
+  6. Auth middleware bỏ qua group chats (không chặn bằng session auth)
+  7. Không regression: private chat handling không thay đổi
+**Plans**: 2 plans
+
+Plans:
+- [ ] 07.2-01 — Auth middleware skip for group chats (bypass session auth, gate by allowed_group_users in handler)
+- [ ] 07.2-02 — Group mention handler + registration (filters.Mention + ChatType.GROUPS, @botname stripping, Claude routing)
+
+### Phase 8: Multi-Bot Architecture
+**Goal:** Vận hành N Telegram bots từ một codebase — mỗi bot độc lập config, session, users; shared infrastructure
+**Depends on**: Phase 7 (agentic parity maturity), Phase 7.2 (optional — không blocking)
+**Requirements**: CONF-01..04, FAC-01..05, STOR-01..05, SHARED-01..04, CMD-01..03, BACK-01..04
+**Success Criteria** (what must be TRUE):
+  1. YAML config định nghĩa được 2+ bots, mỗi bot có token/username/directory riêng
+  2. BotManager start/stop được N instances trong cùng event loop
+  3. Mỗi bot có session, users, audit log riêng (bot_id isolation)
+  4. Migration script chạy an toàn trên DB hiện tại (không phá dữ liệu)
+  5. Single-bot mode vẫn hoạt động bình thường (backward compatible)
+  6. `/list_bots` command hiển thị status từng bot
+  7. Không regression: tất cả commands/streaming/hooks hiện tại vẫn hoạt động
+**Plans**: 5 plans
+
+Plans:
+- [ ] 08-01 — Multi-Bot Config Layer: YAML parser (`MultiBotConfig`), Settings factory, backward-compatible single-bot fallback, config schema validation
+- [ ] 08-02 — Storage Multi-Tenancy: ALTER TABLE migration (bot_id column), repository pattern update (all queries filter by bot_id), session isolation, cost tracking per bot
+- [ ] 08-03 — BotManager Factory: `BotManager` class, per-bot `ClaudeCodeBot` + `Application` + `MessageOrchestrator` lifecycle, startup/shutdown sequencing, health check
+- [ ] 08-04 — Shared Infrastructure: EventBus routing with bot_id, shared ClaudeIntegration (optional isolate), global/per-bot rate limiter, shared SecurityValidator
+- [ ] 08-05 — Bot Management Commands + Integration: `/list_bots` command, bot_id in audit logs, integration tests (2 bots running), backward-compat test (single-bot mode)
 
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -151,7 +192,9 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. Reliability | 2/2 | ✅ Complete | 2026-04-09 |
 | 5. Plan/Act Mode + Interrupt | 4/4 | ✅ Complete | 2026-04-09 |
 | 6. Hooks + Custom Tools | 4/4 | ✅ Complete | 2026-04-09 |
-| 7. Auth Flow + Agentic Parity | 2/2 | ✅ Complete | 2026-04-09 |
+| 7. Auth Flow + Agentic Parity | 3/3 | ✅ Complete | 2026-04-09 |
+| 7.2. Group @mention response | 0/2 | Planned | — |
+| 8. Multi-Bot Architecture | 0/5 | Planned | — |
 
 ## Coverage validation
 
@@ -165,15 +208,11 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | R6: Custom tools registration | Phase 6 | Pending |
 | R7: Authentication flow | Phase 7 | Pending |
 | R8: Agentic mode parity | Phase 7 | Pending |
+| CONF-01..04: Multi-Bot Config | Phase 8 | Pending |
+| FAC-01..05: Bot Factory | Phase 8 | Pending |
+| STOR-01..05: Storage Multi-Tenancy | Phase 8 | Pending |
+| SHARED-01..04: Shared Infrastructure | Phase 8 | Pending |
+| CMD-01..03: Bot Management Commands | Phase 8 | Pending |
+| BACK-01..04: Backward Compatibility | Phase 8 | Pending |
 
-**Mapped: 8/8 ✓** — All Active requirements assigned, no orphans.
-
-### Phase 07.1: Forward unrecognized slash commands to Claude CLI (INSERTED)
-
-**Goal:** [Urgent work - to be planned]
-**Requirements**: TBD
-**Depends on:** Phase 7
-**Plans:** 0 plans
-
-Plans:
-- [ ] TBD (run /gsd-plan-phase 07.1 to break down)
+**Mapped: 8 original + 25 multi-bot = 33 total** — All requirements assigned, no orphans.

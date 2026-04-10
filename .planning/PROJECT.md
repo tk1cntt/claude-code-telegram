@@ -4,6 +4,8 @@
 
 Telegram relay app trung chuyển giữa user và Claude CLI sao cho trải nghiệm **gần bằng dùng terminal trực tiếp**. Bot không chỉ là request/response — nó stream real-time, hiển thị thinking blocks, tool calls đang chạy, cho phép interrupt giữa chừng, và tách biệt plan/act mode rõ ràng. UX model: **hybrid** — draft message cho thinking/tool calls, chunked messages cho final text output.
 
+**Hướng phát triển:** Multi-Bot Architecture — vận hành nhiều Telegram bot từ một codebase duy nhất, mỗi bot độc lập config/session/users nhưng shared infrastructure.
+
 ## Core Value
 
 User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
@@ -39,10 +41,21 @@ User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đa
 - [ ] **R7: Authentication flow** — Hỗ trợ ít nhất 1 trong 2: (a) Browser OAuth như `claude login`, (b) Tự động phát hiện và hướng dẫn setup ANTHROPIC_API_KEY khi chưa có
 - [ ] **R8: Agentic mode parity** — Agentic mode có đủ capabilities như classic mode (hoặc hợp nhất 2 mode nếu hợp lý)
 
+### Active (Multi-Bot Extension)
+
+- [ ] **CONF: Multi-Bot Configuration** — YAML config định nghĩa N bots, Settings factory per-bot, backward compatible single-mode
+- [ ] **FAC: BotManager Factory** — Quản lý lifecycle N bot instances trong cùng event loop
+- [ ] **STOR: Storage Multi-Tenancy** — bot_id isolation cho sessions, users, messages, audit logs
+- [ ] **SHARED: Shared Infrastructure** — EventBus routing, shared ClaudeIntegration, rate limiting
+- [ ] **CMD: Bot Management** — `/list_bots`, per-bot status, audit logging with bot_id
+- [ ] **BACK: Backward Compatibility** — Single-bot mode không thay đổi, migration an toàn
+
 ### Out of Scope
 
 - Thay thế Telegram bằng interactive terminal thật — hạn chế inherent của Telegram API
-- Tách thành 2 bot riêng biệt — giữ 1 bot với 2 mode
+- Multi-process deployment (mỗi bot process riêng) — asyncio đủ cho scale hiện tại
+- PostgreSQL migration — SQLite đủ cho <50 bots
+- Cross-bot session sharing — defer to v2
 - Hỗ trợ multi-user shared sessions — mỗi user có session riêng
 
 ## Context
@@ -76,7 +89,11 @@ User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đa
 | Hybrid UX model | Draft cho thinking/tools, chunked cho text — cân bằng giữa readability và terminal-like feel | — Pending |
 | Streaming là ưu tiên số 1 | Gap lớn nhất giữa CLI và bot hiện tại | — Pending |
 | `can_use_tool` callback hiện tại là đủ cho MVP hooks | SDK đã có, chỉ cần expose và mở rộng | ⚠️ Revisit |
-| Ship từng tính năng riêng lẻ (không bundle) | Tránh PR quá lớn như #167, #152 | — Pending |
+| Ship từng tính năng riêng lẻ (không bundle) | Tránh PR quá lớn như #167, #152 | ✓ Good |
+| **asyncio** đủ cho multi-bot — không cần OS threads | I/O bound workloads, GIL release trên I/O, 10-50 bots scale tốt | — Pending |
+| SQLite multi-tenant (bot_id columns) — không cần DB riêng per bot | Đơn giản, consistent, đủ cho <50 bots | — Pending |
+| Shared EventBus + ClaudeIntegration | Giảm memory footprint, consistent event handling | — Pending |
+| YAML config > env vars cho multi-bot | Declarative, version-controlled, dễ review | — Pending |
 
 ## Evolution
 
