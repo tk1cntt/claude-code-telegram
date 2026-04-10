@@ -50,16 +50,21 @@ class RateLimitBucket:
         if self.tokens >= tokens:
             return 0.0
 
+        # If refill rate is 0 (rate limiting disabled), tokens will never refill
+        if self.refill_rate <= 0:
+            return float("inf")
+
         tokens_needed = tokens - self.tokens
         return tokens_needed / self.refill_rate
 
     def get_status(self) -> Dict[str, float]:
         """Get current bucket status."""
         self._refill()
+        capacity = max(self.capacity, 1)  # avoid division by zero when disabled
         return {
-            "capacity": self.capacity,
+            "capacity": capacity,
             "tokens": self.tokens,
-            "utilization": (self.capacity - self.tokens) / self.capacity,
+            "utilization": (capacity - self.tokens) / capacity,
             "refill_rate": self.refill_rate,
         }
 
