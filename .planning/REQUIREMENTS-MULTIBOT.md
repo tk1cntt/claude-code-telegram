@@ -5,7 +5,7 @@
 
 ---
 
-## v1 Requirements (Phase 8)
+## Phase 8: Config Layer
 
 ### CONFIG — Multi-Bot Configuration
 
@@ -14,13 +14,9 @@
 - [ ] **CONF-03**: Mỗi bot có Settings instance riêng biệt, không dùng global singleton
 - [ ] **CONF-04**: Backward compatible — mode 1 bot vẫn hoạt động bình thường (single-token `.env`)
 
-### FACTORY — Bot Instance Lifecycle
+---
 
-- [ ] **FAC-01**: BotManager class quản lý creation/start/stop của nhiều ClaudeCodeBot instances
-- [ ] **FAC-02**: Mỗi bot instance có Application, MessageOrchestrator, SessionManager riêng
-- [ ] **FAC-03**: Tất cả bot instances chạy trong cùng asyncio event loop
-- [ ] **FAC-04**: Startup/shutdown tuần tự — init tất cả → start tất cả → stop có thứ tự
-- [ ] **FAC-05**: Health check endpoint cho mỗi bot (running/stopped/error)
+## Phase 9: Storage Multi-Tenancy
 
 ### STORAGE — Multi-Tenant Data Isolation
 
@@ -29,6 +25,24 @@
 - [ ] **STOR-03**: Repository pattern update — tất cả queries filter theo `bot_id`
 - [ ] **STOR-04**: Session isolation — user trên bot A không nhìn thấy session trên bot B
 - [ ] **STOR-05**: Cost tracking phân biệt theo bot (per-bot + per-user)
+
+### BACKWARD (Storage)
+
+- [ ] **BACK-02**: Không thay đổi interface của ClaudeIntegration.run_command()
+- [ ] **BACK-03**: Không thay đổi Telegram handler signatures
+- [ ] **BACK-04**: Migration script không phá dữ liệu hiện tại
+
+---
+
+## Phase 10: BotManager + Integration
+
+### FACTORY — Bot Instance Lifecycle
+
+- [ ] **FAC-01**: BotManager class quản lý creation/start/stop của nhiều ClaudeCodeBot instances
+- [ ] **FAC-02**: Mỗi bot instance có Application, MessageOrchestrator, SessionManager riêng
+- [ ] **FAC-03**: Tất cả bot instances chạy trong cùng asyncio event loop
+- [ ] **FAC-04**: Startup/shutdown tuần tự — init tất cả → start tất cả → stop có thứ tự
+- [ ] **FAC-05**: Health check endpoint cho mỗi bot (running/stopped/error)
 
 ### SHARED — Shared Infrastructure
 
@@ -43,12 +57,9 @@
 - [ ] **CMD-02**: `/status` command hiện tại hiển thị đúng bot đang tương tác
 - [ ] **CMD-03**: Audit log ghi lại bot_id cho mọi actions
 
-### BACKWARD — Backward Compatibility
+### BACKWARD (Integration)
 
 - [ ] **BACK-01**: Single-bot mode (config hiện tại) vẫn hoạt động không thay đổi
-- [ ] **BACK-02**: Không thay đổi interface của ClaudeIntegration.run_command()
-- [ ] **BACK-03**: Không thay đổi Telegram handler signatures
-- [ ] **BACK-04**: Migration script không phá dữ liệu hiện tại
 
 ---
 
@@ -94,27 +105,27 @@
 | CONF-02 | Phase 8 | Pending |
 | CONF-03 | Phase 8 | Pending |
 | CONF-04 | Phase 8 | Pending |
-| FAC-01 | Phase 8 | Pending |
-| FAC-02 | Phase 8 | Pending |
-| FAC-03 | Phase 8 | Pending |
-| FAC-04 | Phase 8 | Pending |
-| FAC-05 | Phase 8 | Pending |
-| STOR-01 | Phase 8 | Pending |
-| STOR-02 | Phase 8 | Pending |
-| STOR-03 | Phase 8 | Pending |
-| STOR-04 | Phase 8 | Pending |
-| STOR-05 | Phase 8 | Pending |
-| SHARED-01 | Phase 8 | Pending |
-| SHARED-02 | Phase 8 | Pending |
-| SHARED-03 | Phase 8 | Pending |
-| SHARED-04 | Phase 8 | Pending |
-| CMD-01 | Phase 8 | Pending |
-| CMD-02 | Phase 8 | Pending |
-| CMD-03 | Phase 8 | Pending |
-| BACK-01 | Phase 8 | Pending |
-| BACK-02 | Phase 8 | Pending |
-| BACK-03 | Phase 8 | Pending |
-| BACK-04 | Phase 8 | Pending |
+| STOR-01 | Phase 9 | Pending |
+| STOR-02 | Phase 9 | Pending |
+| STOR-03 | Phase 9 | Pending |
+| STOR-04 | Phase 9 | Pending |
+| STOR-05 | Phase 9 | Pending |
+| BACK-02 | Phase 9 | Pending |
+| BACK-03 | Phase 9 | Pending |
+| BACK-04 | Phase 9 | Pending |
+| FAC-01 | Phase 10 | Pending |
+| FAC-02 | Phase 10 | Pending |
+| FAC-03 | Phase 10 | Pending |
+| FAC-04 | Phase 10 | Pending |
+| FAC-05 | Phase 10 | Pending |
+| SHARED-01 | Phase 10 | Pending |
+| SHARED-02 | Phase 10 | Pending |
+| SHARED-03 | Phase 10 | Pending |
+| SHARED-04 | Phase 10 | Pending |
+| CMD-01 | Phase 10 | Pending |
+| CMD-02 | Phase 10 | Pending |
+| CMD-03 | Phase 10 | Pending |
+| BACK-01 | Phase 10 | Pending |
 
 **Coverage:**
 - v1 requirements: 25 total
@@ -123,4 +134,4 @@
 
 ---
 *Requirements defined: 2026-04-10*
-*Last updated: 2026-04-10 after multi-bot project initialization*
+*Last updated: 2026-04-10 after phase split*

@@ -158,31 +158,66 @@ Plans:
 - [ ] 07.2-01 — Auth middleware skip for group chats (bypass session auth, gate by allowed_group_users in handler)
 - [ ] 07.2-02 — Group mention handler + registration (filters.Mention + ChatType.GROUPS, @botname stripping, Claude routing)
 
-### Phase 8: Multi-Bot Architecture
-**Goal:** Vận hành N Telegram bots từ một codebase — mỗi bot độc lập config, session, users; shared infrastructure
-**Depends on**: Phase 7 (agentic parity maturity), Phase 7.2 (optional — không blocking)
-**Requirements**: CONF-01..04, FAC-01..05, STOR-01..05, SHARED-01..04, CMD-01..03, BACK-01..04
+### Phase 8: Multi-Bot Config Layer
+**Goal:** YAML config định nghĩa nhiều bots, Settings factory per-bot, backward compatible single-mode
+**Depends on**: Phase 7 (agentic parity maturity)
+**Requirements**: CONF-01..04, BACK-01
 **Success Criteria** (what must be TRUE):
-  1. YAML config định nghĩa được 2+ bots, mỗi bot có token/username/directory riêng
-  2. BotManager start/stop được N instances trong cùng event loop
-  3. Mỗi bot có session, users, audit log riêng (bot_id isolation)
-  4. Migration script chạy an toàn trên DB hiện tại (không phá dữ liệu)
-  5. Single-bot mode vẫn hoạt động bình thường (backward compatible)
-  6. `/list_bots` command hiển thị status từng bot
-  7. Không regression: tất cả commands/streaming/hooks hiện tại vẫn hoạt động
+  1. YAML config file định nghĩa được 2+ bots (token, username, approved_directory per bot)
+  2. Settings factory tạo Settings instance per-bot từ YAML
+  3. Single-bot mode (env vars hiện tại) vẫn hoạt động không thay đổi
+  4. Config validation báo lỗi rõ ràng khi thiếu required fields
+  5. Không thay đổi runtime — chỉ config layer, không start thêm bot nào
+**Plans**: 3 plans
+
+Plans:
+- [ ] 08-01 — MultiBotConfig model + YAML loader: Pydantic model cho danh sách bots, YAML parser với validation, error messages rõ ràng
+- [ ] 08-02 — Settings factory: `create_settings_for_bot()` factory method, per-bot Settings instances, config schema validation
+- [ ] 08-03 — Backward-compatible fallback: Single-bot mode từ env vars vẫn hoạt động, migration guide, unit tests cho cả 2 modes
+
+### Phase 9: Storage Multi-Tenancy
+**Goal:** bot_id isolation trong SQLite — sessions, users, messages, audit logs phân biệt theo bot
+**Depends on**: Phase 8 (config layer — cần bot_id từ config)
+**Requirements**: STOR-01..05, BACK-02..04
+**Success Criteria** (what must be TRUE):
+  1. ALTER TABLE migration thêm `bot_id` vào: `users`, `sessions`, `messages`, `audit_log`, `tool_usage`
+  2. Migration idempotent — chạy lại không lỗi, không phá dữ liệu hiện tại
+  3. Tất cả repository queries filter theo `bot_id` — user trên bot A không thấy session bot B
+  4. Cost tracking phân biệt per-bot + per-user
+  5. Single-bot mode vẫn hoạt động (bot_id default = "default")
+**Plans**: 3 plans
+
+Plans:
+- [ ] 09-01 — Database migration: ALTER TABLE scripts cho 5 bảng, idempotent checks, bot_id default value, migration runner trong Storage init
+- [ ] 09-02 — Repository pattern update: Thêm `bot_id` param vào tất cả repository methods (users, sessions, messages, audit_log, tool_usage), default value cho backward compat
+- [ ] 09-03 — Session isolation + cost tracking: SessionManager scoped theo bot_id, cost tracking per-bot, unit tests isolation giữa 2 bots
+
+### Phase 10: BotManager + Shared Infrastructure + Commands
+**Goal:** BotManager factory quản lý N bot instances, shared infra routing, bot management commands, integration test
+**Depends on**: Phase 8 (config), Phase 9 (storage)
+**Requirements**: FAC-01..05, SHARED-01..04, CMD-01..03, BACK-01
+**Success Criteria** (what must be TRUE):
+  1. BotManager create/start/stop được N ClaudeCodeBot instances trong cùng event loop
+  2. Mỗi bot có Application, MessageOrchestrator, SessionManager riêng
+  3. Startup/shutdown tuần tự — init tất cả → start tất cả → stop có thứ tự
+  4. EventBus routing với bot_id, shared ClaudeIntegration, shared SecurityValidator
+  5. `/list_bots` command hiển thị status từng bot (running/stopped/error)
+  6. Audit log ghi bot_id cho mọi actions
+  7. Integration test: 2 bots chạy song song, nhận message độc lập
+  8. Backward compat test: single-bot mode không thay đổi behavior
 **Plans**: 5 plans
 
 Plans:
-- [ ] 08-01 — Multi-Bot Config Layer: YAML parser (`MultiBotConfig`), Settings factory, backward-compatible single-bot fallback, config schema validation
-- [ ] 08-02 — Storage Multi-Tenancy: ALTER TABLE migration (bot_id column), repository pattern update (all queries filter by bot_id), session isolation, cost tracking per bot
-- [ ] 08-03 — BotManager Factory: `BotManager` class, per-bot `ClaudeCodeBot` + `Application` + `MessageOrchestrator` lifecycle, startup/shutdown sequencing, health check
-- [ ] 08-04 — Shared Infrastructure: EventBus routing with bot_id, shared ClaudeIntegration (optional isolate), global/per-bot rate limiter, shared SecurityValidator
-- [ ] 08-05 — Bot Management Commands + Integration: `/list_bots` command, bot_id in audit logs, integration tests (2 bots running), backward-compat test (single-bot mode)
+- [ ] 10-01 — BotManager core: `BotManager` class, per-bot `ClaudeCodeBot` + `Application` creation, lifecycle management (start/stop/health)
+- [ ] 10-02 — Startup/shutdown sequencing: Ordered init → start → stop, error handling (1 bot fail không crash các bot khác), graceful shutdown
+- [ ] 10-03 — Shared infrastructure: EventBus routing with bot_id, shared ClaudeIntegration factory, global/per-bot rate limiter, shared SecurityValidator
+- [ ] 10-04 — Management commands + audit: `/list_bots` command, bot_id in audit logs, per-bot status in `/status`, health check endpoint
+- [ ] 10-05 — Integration + backward-compat tests: 2 bots running test, independent message handling, single-bot mode regression test
 
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2 → 8 → 9 → 10
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -194,7 +229,9 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2
 | 6. Hooks + Custom Tools | 4/4 | ✅ Complete | 2026-04-09 |
 | 7. Auth Flow + Agentic Parity | 3/3 | ✅ Complete | 2026-04-09 |
 | 7.2. Group @mention response | 0/2 | Planned | — |
-| 8. Multi-Bot Architecture | 0/5 | Planned | — |
+| 8. Multi-Bot Config Layer | 0/3 | Planned | — |
+| 9. Storage Multi-Tenancy | 0/3 | Planned | — |
+| 10. BotManager + Integration | 0/5 | Planned | — |
 
 ## Coverage validation
 
@@ -209,10 +246,12 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2
 | R7: Authentication flow | Phase 7 | Pending |
 | R8: Agentic mode parity | Phase 7 | Pending |
 | CONF-01..04: Multi-Bot Config | Phase 8 | Pending |
-| FAC-01..05: Bot Factory | Phase 8 | Pending |
-| STOR-01..05: Storage Multi-Tenancy | Phase 8 | Pending |
-| SHARED-01..04: Shared Infrastructure | Phase 8 | Pending |
-| CMD-01..03: Bot Management Commands | Phase 8 | Pending |
-| BACK-01..04: Backward Compatibility | Phase 8 | Pending |
+| BACK-01: Single-bot backward compat (config) | Phase 8 | Pending |
+| STOR-01..05: Storage Multi-Tenancy | Phase 9 | Pending |
+| BACK-02..04: Backward compat (storage) | Phase 9 | Pending |
+| FAC-01..05: Bot Factory | Phase 10 | Pending |
+| SHARED-01..04: Shared Infrastructure | Phase 10 | Pending |
+| CMD-01..03: Bot Management Commands | Phase 10 | Pending |
+| BACK-01: Backward compat (integration) | Phase 10 | Pending |
 
 **Mapped: 8 original + 25 multi-bot = 33 total** — All requirements assigned, no orphans.
