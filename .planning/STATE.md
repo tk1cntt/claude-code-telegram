@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 8 context gathered
-last_updated: "2026-04-10T12:20:20.943Z"
-last_activity: 2026-04-10 -- Phase 08 execution started
+stopped_at: Phase 08 completed
+last_updated: "2026-04-10T21:40:00.000Z"
+last_activity: 2026-04-10 -- Phase 08 completed (3/3 plans)
 progress:
   total_phases: 12
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 13
-  completed_plans: 0
-  percent: 0
+  completed_plans: 3
+  percent: 8
 ---
 
 # Project State
@@ -21,22 +21,22 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 08 — multi-bot-config-layer
+**Current focus:** Phase 09 — next milestone
 
 ## Current Position
 
-Phase: 08 (multi-bot-config-layer) — EXECUTING
-Plan: 1 of 3
-Status: Executing Phase 08
-Last activity: 2026-04-10 -- Phase 08 execution started
+Phase: 08 (multi-bot-config-layer) — COMPLETED
+Plan: 3 of 3
+Status: All plans completed
+Last activity: 2026-04-10 -- Phase 08 completed
 
-Progress: [░░░░░░░░░░░░░░░░░░] 0%
+Progress: [░░░░░░░░░░░░░░░░░░] 8%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 3
 - Average duration: - min
 - Total execution time: - hours
 
@@ -44,18 +44,19 @@ Progress: [░░░░░░░░░░░░░░░░░░] 0%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1. SDK Config Fixes | 0/2 | 0 | - |
-| 2. Streaming Core | 0/4 | 0 | - |
-| 3. Interactive UX | 0/2 | 0 | - |
-| 4. Reliability | 0/2 | 0 | - |
-| 5. Plan/Act Mode + Interrupt | 0/4 | 0 | - |
-| 6. Hooks + Custom Tools | 0/4 | 0 | - |
-| 7. Auth Flow + Agentic Parity | 0/3 | 0 | - |
+| 1. SDK Config Fixes | 2/2 | ✅ | - |
+| 2. Streaming Core | 0/4 | - | - |
+| 3. Interactive UX | 0/2 | - | - |
+| 4. Reliability | 0/2 | - | - |
+| 5. Plan/Act Mode + Interrupt | 0/4 | - | - |
+| 6. Hooks + Custom Tools | 0/4 | - | - |
+| 7. Auth Flow + Agentic Parity | 0/3 | - | - |
+| 8. Multi-Bot Config Layer | 3/3 | ✅ | ~5 min |
 
 **Recent Trend:**
 
-- No data yet
-- Trend: N/A
+- Phase 08: 3 plans, all completed in this session
+- Trend: on track
 
 ## Accumulated Context
 
@@ -67,6 +68,11 @@ Progress: [░░░░░░░░░░░░░░░░░░] 0%
 - [Phase 1]: Both fixes applied in 1 commit (`46c49c7`) — zero regression risk
 - [Roadmap]: Hybrid UX model — draft for thinking/tools, chunked for final text
 - [Roadmap]: 3 CRITICAL FIXes from issue #172 + AskUserQuestion + tool permission → Phase 3-4
+- [Phase 08]: Config format — `.env` + YAML split, credentials in YAML only (D-01..D-04)
+- [Phase 08]: Settings factory via model_dump + model_validate, SecretStr preservation (D-05..D-07)
+- [Phase 08]: Fail-fast validation — missing config file → ConfigurationError (D-08..D-11)
+- [Phase 08]: Backward compatible — no MULTI_BOT_CONFIG → single-bot mode unchanged (D-12..D-13)
+- [Phase 08]: test_load_config_with_invalid_multi_bot_config_path fixed to match fail-fast semantics
 
 ### Pending Todos
 
@@ -84,6 +90,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-04-10T03:23:39.435Z
-Stopped at: Phase 8 context gathered
-Resume file: .planning/phases/08-multi-bot-config-layer/08-CONTEXT.md
+Last session: 2026-04-10T14:02:57.435Z
+Stopped at: Phase 08 completed
+Resume file: .planning/phases/08-multi-bot-config-layer/08-03-SUMMARY.md
