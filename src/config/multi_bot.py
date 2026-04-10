@@ -109,6 +109,14 @@ class MultiBotConfig(BaseModel):
         return v  # type: ignore[no-any-return]
 
 
+def get_bot_display_name(bot: BotConfig) -> str:
+    """Return human-friendly bot name for logging/UI.
+
+    Useful for /list_bots command and structured logging output.
+    """
+    return bot.display_name or bot.username or bot.id
+
+
 def load_multi_bot_config(path: Path) -> MultiBotConfig:
     """Load and validate multi-bot configuration from a YAML file.
 
