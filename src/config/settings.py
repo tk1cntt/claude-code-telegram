@@ -111,6 +111,14 @@ class Settings(BaseSettings):
         False,
         description="Enable custom Telegram tools (send_poll, pin_message, etc.)",
     )
+    execute_parallel_agents: bool = Field(
+        False,
+        description=(
+            "Spawn multiple agents in parallel (true) or sequential (false). "
+            "Default false: sequential is more reliable on Windows. "
+            "Set true only if parallel execution is stable."
+        ),
+    )
     # NOTE: When changing this list, also update docs/tools.md,
     # docs/configuration.md, .env.example,
     # src/claude/facade.py (_get_admin_instructions),

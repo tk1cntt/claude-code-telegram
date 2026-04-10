@@ -18,6 +18,7 @@
     "verifier": true,
     "nyquist_validation": true,
     "auto_advance": true,
+    "execute_parallel_agents": false,
     "node_repair": true,
     "node_repair_budget": 2,
     "ui_phase": true,
