@@ -6,13 +6,23 @@ from typing import Any, Optional
 
 import structlog
 from dotenv import load_dotenv
+from pydantic import SecretStr
 
 from src.exceptions import ConfigurationError, InvalidConfigError
 
 from .environments import DevelopmentConfig, ProductionConfig, TestingConfig
+from .multi_bot import BotConfig, load_multi_bot_config
 from .settings import Settings
 
 logger = structlog.get_logger()
+
+
+def is_multi_bot_mode() -> bool:
+    """Check if MULTI_BOT_CONFIG env var is set and points to valid file."""
+    path = os.getenv("MULTI_BOT_CONFIG")
+    if not path:
+        return False
+    return Path(path).exists()
 
 
 def load_config(
@@ -178,6 +188,66 @@ def _get_enabled_features_summary(settings: Settings) -> list[str]:
     if settings.webhook_url:
         features.append("webhook")
     return features
+
+
+def create_bot_settings(
+    bot_config: BotConfig,
+    global_settings: Settings,
+) -> Settings:
+    """Create a per-bot Settings instance from global defaults + bot overrides.
+
+    Args:
+        bot_config: Per-bot credentials from YAML (token, username, optional overrides)
+        global_settings: Global Settings loaded from .env
+
+    Returns:
+        Settings instance configured for this specific bot
+    """
+    # Start with global settings dict (SecretStr preserved as-is via model_dump)
+    values: dict[str, Any] = global_settings.model_dump()
+
+    # Override bot-specific fields (always set from YAML)
+    # SecretStr needs explicit re-wrapping since model_dump() unwraps it
+    values["telegram_bot_token"] = bot_config.token
+    values["telegram_bot_username"] = bot_config.username
+
+    # Override approved_directory if bot has its own
+    if bot_config.approved_directory is not None:
+        values["approved_directory"] = bot_config.approved_directory
+
+    return Settings(**values)  # type: ignore[arg-type]
+
+
+def load_all_bot_configs(
+    multi_config_path: Path,
+    env: Optional[str] = None,
+    config_file: Optional[Path] = None,
+) -> tuple[Settings, list[Settings]]:
+    """Load global settings + per-bot settings from YAML.
+
+    Args:
+        multi_config_path: Path to multi-bot YAML config
+        env: Environment name (development, testing, production)
+        config_file: Optional path to .env file
+
+    Returns:
+        Tuple of (global_settings_template, list_of_per_bot_settings)
+
+    Raises:
+        ConfigurationError: If YAML file not found or invalid
+    """
+    # Load global settings from .env (same as current load_config)
+    global_settings = load_config(env=env, config_file=config_file)
+
+    # Load multi-bot YAML
+    multi_config = load_multi_bot_config(multi_config_path)
+
+    # Create per-bot settings
+    bot_settings_list = [
+        create_bot_settings(bc, global_settings) for bc in multi_config.bots
+    ]
+
+    return global_settings, bot_settings_list
 
 
 def create_test_config(**overrides: Any) -> Settings:
