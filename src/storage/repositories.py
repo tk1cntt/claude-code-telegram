@@ -646,7 +646,7 @@ class CostTrackingRepository:
                 """
                 INSERT INTO cost_tracking (user_id, bot_id, date, daily_cost, request_count)
                 VALUES (?, ?, ?, ?, 1)
-                ON CONFLICT(user_id, date)
+                ON CONFLICT(user_id, bot_id, date)
                 DO UPDATE SET
                     daily_cost = daily_cost + ?,
                     request_count = request_count + 1

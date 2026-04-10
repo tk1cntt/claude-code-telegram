@@ -1,0 +1,22 @@
+# Example multi-bot configuration
+# Copy to config/bots.yaml and fill in your bot credentials
+# Then set MULTI_BOT_CONFIG=config/bots.yaml in your .env
+
+# Global defaults applied to ALL bots unless overridden per-bot
+defaults:
+  verbose_level: 1
+  enable_mcp: false
+  rate_limit_rpm: 60
+
+bots:
+  - id: bot_1
+    token: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+    username: "my_first_bot"
+    display_name: "My First Bot"
+
+  - id: bot_2
+    token: "789012:XYZ-ABC4567jkLmn-opq89R3w2v345tx22"
+    username: "my_second_bot"
+    display_name: "Bot Test"
+    # Optional: override global approved_directory for this bot
+    # approved_directory: /path/to/bot2-specific-dir

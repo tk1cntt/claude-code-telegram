@@ -332,6 +332,219 @@ class DatabaseManager:
                 CREATE INDEX idx_cost_tracking_bot_user_date ON cost_tracking(bot_id, user_id, date);
                 """,
             ),
+            (
+                6,
+                """
+                -- Composite primary keys for multi-bot isolation.
+                -- SQLite cannot ALTER PRIMARY KEY, so we recreate tables.
+                -- Disable FK enforcement during table recreation to avoid
+                -- mismatch errors on composite PK references, then re-enable.
+                PRAGMA foreign_keys=OFF;
+
+                -- Drop views first — they reference tables we're about to recreate
+                DROP VIEW IF EXISTS daily_stats;
+                DROP VIEW IF EXISTS user_stats;
+
+                -- 1) Recreate sessions with composite PK (session_id, bot_id)
+                CREATE TABLE sessions_new (
+                    session_id TEXT NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    user_id INTEGER NOT NULL,
+                    project_path TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_used TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    total_cost REAL DEFAULT 0.0,
+                    total_turns INTEGER DEFAULT 0,
+                    message_count INTEGER DEFAULT 0,
+                    is_active BOOLEAN DEFAULT TRUE,
+                    PRIMARY KEY (session_id, bot_id)
+                );
+
+                INSERT INTO sessions_new (session_id, bot_id, user_id, project_path,
+                    created_at, last_used, total_cost, total_turns, message_count, is_active)
+                SELECT session_id, bot_id, user_id, project_path,
+                    created_at, last_used, total_cost, total_turns, message_count, is_active
+                FROM sessions;
+
+                DROP TABLE sessions;
+                ALTER TABLE sessions_new RENAME TO sessions;
+
+                -- Recreate indexes on sessions
+                CREATE INDEX IF NOT EXISTS idx_sessions_bot_user ON sessions(bot_id, user_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path);
+
+                -- 2) Recreate users with composite PK (user_id, bot_id)
+                CREATE TABLE users_new (
+                    user_id INTEGER NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    telegram_username TEXT,
+                    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_active TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    is_allowed BOOLEAN DEFAULT FALSE,
+                    total_cost REAL DEFAULT 0.0,
+                    message_count INTEGER DEFAULT 0,
+                    session_count INTEGER DEFAULT 0,
+                    PRIMARY KEY (user_id, bot_id)
+                );
+
+                INSERT INTO users_new (user_id, bot_id, telegram_username,
+                    first_seen, last_active, is_allowed, total_cost, message_count, session_count)
+                SELECT user_id, bot_id, telegram_username,
+                    first_seen, last_active, is_allowed, total_cost, message_count, session_count
+                FROM users;
+
+                DROP TABLE users;
+                ALTER TABLE users_new RENAME TO users;
+
+                -- 3) Update cost_tracking UNIQUE to include bot_id
+                CREATE TABLE cost_tracking_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    date DATE NOT NULL,
+                    daily_cost REAL DEFAULT 0.0,
+                    request_count INTEGER DEFAULT 0,
+                    UNIQUE(user_id, bot_id, date)
+                );
+
+                INSERT INTO cost_tracking_new (user_id, bot_id, date, daily_cost, request_count)
+                SELECT user_id, bot_id, date, daily_cost, request_count
+                FROM cost_tracking;
+
+                DROP TABLE cost_tracking;
+                ALTER TABLE cost_tracking_new RENAME TO cost_tracking;
+
+                CREATE INDEX IF NOT EXISTS idx_cost_tracking_bot_user_date
+                    ON cost_tracking(bot_id, user_id, date);
+
+                -- 4) Update user_tokens FK to reference composite PK
+                CREATE TABLE user_tokens_new (
+                    token_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    token_hash TEXT NOT NULL UNIQUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TIMESTAMP,
+                    last_used TIMESTAMP,
+                    is_active BOOLEAN DEFAULT TRUE,
+                    FOREIGN KEY (user_id, bot_id) REFERENCES users(user_id, bot_id)
+                );
+
+                INSERT INTO user_tokens_new (token_id, user_id, token_hash,
+                    created_at, expires_at, last_used, is_active)
+                SELECT token_id, user_id, token_hash,
+                    created_at, expires_at, last_used, is_active
+                FROM user_tokens;
+
+                DROP TABLE user_tokens;
+                ALTER TABLE user_tokens_new RENAME TO user_tokens;
+
+                -- 5) Update messages FK to reference composite session PK
+                CREATE TABLE messages_new (
+                    message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    user_id INTEGER NOT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    prompt TEXT NOT NULL,
+                    response TEXT,
+                    cost REAL DEFAULT 0.0,
+                    duration_ms INTEGER,
+                    error TEXT,
+                    FOREIGN KEY (session_id, bot_id) REFERENCES sessions(session_id, bot_id)
+                );
+
+                INSERT INTO messages_new (message_id, session_id, bot_id, user_id,
+                    timestamp, prompt, response, cost, duration_ms, error)
+                SELECT message_id, session_id, bot_id, user_id,
+                    timestamp, prompt, response, cost, duration_ms, error
+                FROM messages;
+
+                DROP TABLE messages;
+                ALTER TABLE messages_new RENAME TO messages;
+
+                CREATE INDEX IF NOT EXISTS idx_messages_bot_session ON messages(bot_id, session_id);
+                CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp);
+
+                -- 6) Update tool_usage FK to reference composite session PK
+                CREATE TABLE tool_usage_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    message_id INTEGER,
+                    tool_name TEXT NOT NULL,
+                    tool_input JSON,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    success BOOLEAN DEFAULT TRUE,
+                    error_message TEXT,
+                    FOREIGN KEY (session_id, bot_id) REFERENCES sessions(session_id, bot_id),
+                    FOREIGN KEY (message_id) REFERENCES messages(message_id)
+                );
+
+                INSERT INTO tool_usage_new (id, session_id, bot_id, message_id,
+                    tool_name, tool_input, timestamp, success, error_message)
+                SELECT id, session_id, bot_id, message_id,
+                    tool_name, tool_input, timestamp, success, error_message
+                FROM tool_usage;
+
+                DROP TABLE tool_usage;
+                ALTER TABLE tool_usage_new RENAME TO tool_usage;
+
+                -- 7) Update audit_log FK to reference composite users PK
+                CREATE TABLE audit_log_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    event_type TEXT NOT NULL,
+                    event_data JSON,
+                    success BOOLEAN DEFAULT TRUE,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    ip_address TEXT,
+                    FOREIGN KEY (user_id, bot_id) REFERENCES users(user_id, bot_id)
+                );
+
+                INSERT INTO audit_log_new (id, user_id, bot_id, event_type,
+                    event_data, success, timestamp, ip_address)
+                SELECT id, user_id, bot_id, event_type,
+                    event_data, success, timestamp, ip_address
+                FROM audit_log;
+
+                DROP TABLE audit_log;
+                ALTER TABLE audit_log_new RENAME TO audit_log;
+
+                CREATE INDEX IF NOT EXISTS idx_audit_log_bot_user ON audit_log(bot_id, user_id);
+                CREATE INDEX IF NOT EXISTS idx_audit_log_timestamp ON audit_log(timestamp);
+
+                -- Recreate views that reference renamed tables
+                DROP VIEW IF EXISTS daily_stats;
+                CREATE VIEW daily_stats AS
+                SELECT
+                    date(timestamp) as date,
+                    COUNT(DISTINCT user_id) as active_users,
+                    COUNT(*) as total_messages,
+                    SUM(cost) as total_cost,
+                    AVG(duration_ms) as avg_duration
+                FROM messages
+                GROUP BY date(timestamp);
+
+                DROP VIEW IF EXISTS user_stats;
+                CREATE VIEW user_stats AS
+                SELECT
+                    u.user_id,
+                    u.telegram_username,
+                    COUNT(DISTINCT s.session_id) as total_sessions,
+                    COUNT(m.message_id) as total_messages,
+                    SUM(m.cost) as total_cost,
+                    MAX(m.timestamp) as last_activity
+                FROM users u
+                LEFT JOIN sessions s ON u.user_id = s.user_id AND u.bot_id = s.bot_id
+                LEFT JOIN messages m ON u.user_id = m.user_id AND u.bot_id = m.bot_id
+                GROUP BY u.user_id, u.bot_id;
+
+                -- Re-enable foreign key enforcement
+                PRAGMA foreign_keys=ON;
+                """,
+            ),
         ]
 
     async def _init_pool(self):

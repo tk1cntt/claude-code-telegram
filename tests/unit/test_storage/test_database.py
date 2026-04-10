@@ -77,13 +77,13 @@ class TestDatabaseManager:
             indexes = [row[0] for row in await cursor.fetchall()]
 
             expected_indexes = [
-                "idx_sessions_user_id",
+                "idx_sessions_bot_user",
                 "idx_sessions_project_path",
-                "idx_messages_session_id",
+                "idx_messages_bot_session",
                 "idx_messages_timestamp",
-                "idx_audit_log_user_id",
+                "idx_audit_log_bot_user",
                 "idx_audit_log_timestamp",
-                "idx_cost_tracking_user_date",
+                "idx_cost_tracking_bot_user_date",
                 "idx_project_threads_chat_active",
                 "idx_project_threads_slug",
             ]

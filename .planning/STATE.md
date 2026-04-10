@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 08 completed
-last_updated: "2026-04-10T21:40:00.000Z"
-last_activity: 2026-04-10 -- Phase 08 completed (3/3 plans)
+stopped_at: Phase 09 completed
+last_updated: "2026-04-10T16:15:00.000Z"
+last_activity: 2026-04-10 -- Phase 09 execution completed
 progress:
   total_phases: 12
-  completed_phases: 1
-  total_plans: 13
-  completed_plans: 3
-  percent: 8
+  completed_phases: 2
+  total_plans: 16
+  completed_plans: 7
+  percent: 44
 ---
 
 # Project State
@@ -21,30 +21,30 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 09 — next milestone
+**Current focus:** Phase 10 — BotManager + Shared Infrastructure
 
 ## Current Position
 
-Phase: 08 (multi-bot-config-layer) — COMPLETED
-Plan: 3 of 3
-Status: All plans completed
-Last activity: 2026-04-10 -- Phase 08 completed
+Phase: 10 (botmanager-shared-infrastructure) — PLANNED
+Plan: 0 of 5
+Status: Phase 09 completed, Phase 10 next
+Last activity: 2026-04-10 -- Phase 09 execution completed
 
-Progress: [░░░░░░░░░░░░░░░░░░] 8%
+Progress: [███░░░░░░░░░░░░░░░] 17%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 3
-- Average duration: - min
-- Total execution time: - hours
+- Total plans completed: 7
+- Average duration: ~8 min
+- Total execution time: ~1 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1. SDK Config Fixes | 2/2 | ✅ | - |
+| 1. SDK Config Fixes | 2/2 | ✅ | ~3 min |
 | 2. Streaming Core | 0/4 | - | - |
 | 3. Interactive UX | 0/2 | - | - |
 | 4. Reliability | 0/2 | - | - |
@@ -52,10 +52,12 @@ Progress: [░░░░░░░░░░░░░░░░░░] 8%
 | 6. Hooks + Custom Tools | 0/4 | - | - |
 | 7. Auth Flow + Agentic Parity | 0/3 | - | - |
 | 8. Multi-Bot Config Layer | 3/3 | ✅ | ~5 min |
+| 9. Storage Multi-Tenancy | 3/3 | ✅ | ~10 min |
 
 **Recent Trend:**
 
-- Phase 08: 3 plans, all completed in this session
+- Phase 08: 3 plans, all completed
+- Phase 09: 3 plans, all completed (50/50 tests pass)
 - Trend: on track
 
 ## Accumulated Context
@@ -73,6 +75,10 @@ Progress: [░░░░░░░░░░░░░░░░░░] 8%
 - [Phase 08]: Fail-fast validation — missing config file → ConfigurationError (D-08..D-11)
 - [Phase 08]: Backward compatible — no MULTI_BOT_CONFIG → single-bot mode unchanged (D-12..D-13)
 - [Phase 08]: test_load_config_with_invalid_multi_bot_config_path fixed to match fail-fast semantics
+- [Phase 09]: Migration 6 — Composite PKs for users, sessions, cost_tracking (SQLite table recreation)
+- [Phase 09]: All repository methods accept `bot_id: str = "default"` for backward compat
+- [Phase 09]: SessionManager thin orchestration layer, no auto-injection of bot_id
+- [Phase 09]: 19 isolation tests (real SQLite), 50/50 total storage tests pass
 
 ### Pending Todos
 
@@ -90,6 +96,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-04-10T14:02:57.435Z
-Stopped at: Phase 08 completed
-Resume file: .planning/phases/08-multi-bot-config-layer/08-03-SUMMARY.md
+Last session: 2026-04-10T16:15:00.000Z
+Stopped at: Phase 09 completed
+Resume file: .planning/phases/09-storage-multi-tenancy/09-03-SUMMARY.md
