@@ -144,8 +144,9 @@ def _validate_config(settings: Settings) -> None:
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Validate rate limiting settings
-    if settings.rate_limit_requests <= 0:
-        raise InvalidConfigError("rate_limit_requests must be positive")
+    # (0 means unlimited — skip validation when budget is disabled)
+    if settings.rate_limit_requests < 0:
+        raise InvalidConfigError("rate_limit_requests must be non-negative")
 
     if settings.rate_limit_window <= 0:
         raise InvalidConfigError("rate_limit_window must be positive")
@@ -153,12 +154,12 @@ def _validate_config(settings: Settings) -> None:
     if settings.claude_timeout_seconds <= 0:
         raise InvalidConfigError("claude_timeout_seconds must be positive")
 
-    # Validate cost limits
-    if settings.claude_max_cost_per_user <= 0:
-        raise InvalidConfigError("claude_max_cost_per_user must be positive")
+    # Validate cost limits (0 = unlimited, only error on negative)
+    if settings.claude_max_cost_per_user < 0:
+        raise InvalidConfigError("claude_max_cost_per_user must be non-negative")
 
-    if settings.claude_max_cost_per_request <= 0:
-        raise InvalidConfigError("claude_max_cost_per_request must be positive")
+    if settings.claude_max_cost_per_request < 0:
+        raise InvalidConfigError("claude_max_cost_per_request must be non-negative")
 
 
 def _get_enabled_features_summary(settings: Settings) -> list[str]:

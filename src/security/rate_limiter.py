@@ -127,6 +127,10 @@ class RateLimiter:
         self, user_id: int, tokens: int
     ) -> Tuple[bool, Optional[str]]:
         """Check request rate limit."""
+        # Skip rate check when disabled (0 means unlimited)
+        if self.config.rate_limit_requests <= 0:
+            return True, None
+
         bucket = self._get_or_create_bucket(user_id)
 
         if bucket.consume(tokens):
@@ -148,6 +152,10 @@ class RateLimiter:
         """Check cost-based limit."""
         # Reset cost tracker if enough time has passed
         self._maybe_reset_cost_tracker(user_id)
+
+        # Skip cost check when budget is disabled (0 or negative means unlimited)
+        if self.config.claude_max_cost_per_user <= 0:
+            return True, None
 
         current_cost = self.cost_tracker[user_id]
         if current_cost + cost > self.config.claude_max_cost_per_user:
@@ -236,15 +244,17 @@ class RateLimiter:
         # Get cost status
         self._maybe_reset_cost_tracker(user_id)
         current_cost = self.cost_tracker[user_id]
-        cost_remaining = max(0, self.config.claude_max_cost_per_user - current_cost)
+        limit = self.config.claude_max_cost_per_user
+        cost_remaining = max(0, limit - current_cost) if limit > 0 else float("inf")
+        utilization = (current_cost / limit) if limit > 0 else 0.0
 
         return {
             "request_bucket": bucket_status,
             "cost_usage": {
                 "current": current_cost,
-                "limit": self.config.claude_max_cost_per_user,
+                "limit": limit,
                 "remaining": cost_remaining,
-                "utilization": current_cost / self.config.claude_max_cost_per_user,
+                "utilization": utilization,
             },
             "last_reset": self.cost_reset_time.get(
                 user_id, datetime.now(UTC)

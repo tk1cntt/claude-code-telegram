@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     allowed_users: Optional[List[int]] = Field(
         None, description="Allowed Telegram user IDs"
     )
+    allowed_group_users: Optional[List[int]] = Field(
+        None,
+        description="Telegram user IDs allowed to trigger bot in groups via @mention",
+    )
     enable_token_auth: bool = Field(
         False, description="Enable token-based authentication"
     )
@@ -91,6 +95,10 @@ class Settings(BaseSettings):
     )
     claude_timeout_seconds: int = Field(
         DEFAULT_CLAUDE_TIMEOUT_SECONDS, description="Claude timeout"
+    )
+    claude_disable_budget: bool = Field(
+        False,
+        description="Disable Claude API cost budget limits (no per-user or per-request cap)",
     )
     claude_max_cost_per_user: float = Field(
         DEFAULT_CLAUDE_MAX_COST_PER_USER, description="Max cost per user"
@@ -343,7 +351,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore"
     )
 
-    @field_validator("allowed_users", "notification_chat_ids", mode="before")
+    @field_validator("allowed_users", "allowed_group_users", "notification_chat_ids", mode="before")
     @classmethod
     def parse_int_list(cls, v: Any) -> Optional[List[int]]:
         """Parse comma-separated integer lists."""
