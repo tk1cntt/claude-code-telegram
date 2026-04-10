@@ -477,7 +477,11 @@ class ClaudeSDKManager:
             # Build system prompt, loading CLAUDE.md from working directory if present
             base_prompt = (
                 f"All file operations must stay within {working_directory}. "
-                "Use relative paths."
+                "Use relative paths. "
+                "IMPORTANT: If you create a TodoWrite list, you MUST complete ALL items before stopping. "
+                "Do NOT report completion until every todo is done. "
+                "Continue working autonomously — do not ask the user to continue or tell them to wait. "
+                "Only stop when all todos are completed OR you hit a blocking error that requires user input."
             )
             claude_md_path = Path(working_directory) / "CLAUDE.md"
             if claude_md_path.exists():
@@ -511,10 +515,15 @@ class ClaudeSDKManager:
                 sdk_disallowed_tools = self.config.claude_disallowed_tools
 
             # Build Claude Agent options
+            budget = (
+                None
+                if self.config.claude_disable_budget
+                else (self.config.claude_max_cost_per_request or None)
+            )
             options = ClaudeAgentOptions(
                 max_turns=self.config.claude_max_turns,
                 model=self.config.claude_model or None,
-                max_budget_usd=self.config.claude_max_cost_per_request or None,
+                max_budget_usd=budget,
                 cwd=str(working_directory),
                 allowed_tools=sdk_allowed_tools,
                 disallowed_tools=sdk_disallowed_tools,
@@ -676,9 +685,14 @@ class ClaudeSDKManager:
                 # Note: asyncio.TimeoutError is intentionally NOT retried —
                 # it reflects a user-configured hard limit.
                 try:
+                    timeout_val = (
+                        self.config.claude_timeout_seconds
+                        if self.config.claude_timeout_seconds > 0
+                        else None
+                    )
                     await asyncio.wait_for(
                         asyncio.shield(run_task),
-                        timeout=self.config.claude_timeout_seconds,
+                        timeout=timeout_val,
                     )
                     break  # success — exit retry loop
                 except asyncio.CancelledError:
