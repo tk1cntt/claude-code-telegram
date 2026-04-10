@@ -327,6 +327,7 @@ class MessageOrchestrator:
             ("new", self.agentic_new),
             ("status", self.agentic_status),
             ("verbose", self.agentic_verbose),
+            ("skills", self.agentic_skills),
             ("repo", self.agentic_repo),
             ("cd", command.change_directory),
             ("pwd", command.print_working_directory),
@@ -386,6 +387,17 @@ class MessageOrchestrator:
         # Voice messages -> transcribe -> Claude
         app.add_handler(
             MessageHandler(filters.VOICE, self._inject_deps(self.agentic_voice)),
+            group=10,
+        )
+
+        # Group @mention handler — responds to @botname in groups from allowed users
+        app.add_handler(
+            MessageHandler(
+                filters.ChatType.GROUPS
+                & filters.Mention(self.settings.telegram_bot_username)
+                & filters.TEXT,
+                self._inject_deps(self.group_mention),
+            ),
             group=10,
         )
 
@@ -608,6 +620,50 @@ class MessageOrchestrator:
             f"📂 {dir_display} · Session: {session_status}{cost_str}"
         )
 
+    async def agentic_skills(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """List available Claude Code skills (global + project-local)."""
+        current_dir = context.user_data.get(
+            "current_directory", self.settings.approved_directory
+        )
+
+        skill_sources = [
+            ("Global", Path.home() / ".claude" / "skills"),
+            ("Project", Path(current_dir) / ".claude" / "skills"),
+        ]
+
+        lines = ["🛠️ <b>Available Claude Code Skills</b>", ""]
+        found_any = False
+
+        for label, skill_dir in skill_sources:
+            if skill_dir.is_dir():
+                skills = sorted(skill_dir.glob("*.md"))
+                if skills:
+                    found_any = True
+                    lines.append(f"<b>{label} skills</b> ({skill_dir})")
+                    for sf in skills:
+                        # First line of file as description
+                        try:
+                            first_line = sf.read_text(
+                                encoding="utf-8"
+                            ).strip().split("\n")[0].lstrip("#").strip()
+                        except Exception:
+                            first_line = ""
+                        lines.append(f"  • <code>{sf.stem}</code> — {first_line}")
+                    lines.append("")
+
+        if not found_any:
+            lines.append("No skills found.")
+            lines.append(
+                "Create skill files in <code>~/.claude/skills/</code> "
+                "or <code>.claude/skills/</code> in your project."
+            )
+        else:
+            lines.append("💡 <i>Skills are auto-loaded by Claude Code CLI.</i>")
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
     def _get_verbose_level(self, context: ContextTypes.DEFAULT_TYPE) -> int:
         """Return effective verbose level: per-user override or global default."""
         user_override = context.user_data.get("verbose_level")
@@ -752,6 +808,8 @@ class MessageOrchestrator:
         approved_directory: Optional[Path] = None,
         draft_streamer: Optional[DraftStreamer] = None,
         interrupt_event: Optional[asyncio.Event] = None,
+        update: Optional[Any] = None,
+        context: Optional[Any] = None,
     ) -> Optional[Callable[[StreamUpdate], Any]]:
         """Create a stream callback for verbose progress updates.
 
@@ -778,6 +836,21 @@ class MessageOrchestrator:
             # Stop all streaming activity after interrupt
             if interrupt_event is not None and interrupt_event.is_set():
                 return
+
+            # Intercept AskUserQuestion tool calls — send keyboard and interrupt SDK
+            if update_obj.tool_calls:
+                for tc in update_obj.tool_calls:
+                    tc_name = tc.get("name", "")
+                    if tc_name == "AskUserQuestion":
+                        if update is not None and context is not None:
+                            from ..bot.handlers.message import _handle_ask_user_question
+                            keyboard_sent = await _handle_ask_user_question(
+                                update, context, tc.get("input", {})
+                            )
+                            # Only interrupt if keyboard was sent successfully.
+                            # If send failed, let SDK continue — user never saw the question.
+                            if keyboard_sent and interrupt_event is not None:
+                                interrupt_event.set()
 
             # Intercept send_image_to_user MCP tool calls.
             # The SDK namespaces MCP tools as "mcp__<server>__<tool>",
@@ -1035,6 +1108,8 @@ class MessageOrchestrator:
             approved_directory=self.settings.approved_directory,
             draft_streamer=draft_streamer,
             interrupt_event=interrupt_event,
+            update=update,
+            context=context,
         )
 
         # Register custom tools if enabled
@@ -1301,6 +1376,8 @@ class MessageOrchestrator:
             time.time(),
             mcp_images=mcp_images_doc,
             approved_directory=self.settings.approved_directory,
+            update=update,
+            context=context,
         )
 
         heartbeat = self._start_typing_heartbeat(chat)
@@ -1475,6 +1552,226 @@ class MessageOrchestrator:
                 "Claude voice processing failed", error=str(e), user_id=user_id
             )
 
+    async def group_mention(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle @botname mentions in group chats from allowed users.
+
+        Privacy Mode must be disabled via BotFather for this handler to receive messages.
+        Draft streaming is disabled in groups (private-chat-only feature).
+        Replies are always quoted to the original mention message.
+        """
+        user_id = update.effective_user.id
+
+        # Gate: check allowed_group_users (None = allow all)
+        if self.settings.allowed_group_users is not None:
+            if user_id not in self.settings.allowed_group_users:
+                logger.info("Unauthorized group user", user_id=user_id)
+                return  # Silent ignore — don't leak bot presence
+
+        # Strip @botname prefix from message (case-insensitive, handles comma)
+        text = update.message.text
+        bot_username = self.settings.telegram_bot_username
+        text = re.sub(
+            rf'@{re.escape(bot_username)}\s*,?\s*',
+            '',
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+
+        if not text:
+            await update.message.reply_text(
+                "Hi! What can I help you with?",
+                reply_to_message_id=update.message.message_id,
+            )
+            return
+
+        chat = update.message.chat
+        logger.info(
+            "Group mention",
+            user_id=user_id,
+            chat_id=chat.id,
+            text_preview=text[:100],
+        )
+
+        # Rate limit check
+        rate_limiter = context.bot_data.get("rate_limiter")
+        if rate_limiter:
+            allowed, limit_message = await rate_limiter.check_rate_limit(user_id, 0.001)
+            if not allowed:
+                await update.message.reply_text(
+                    f"⏱️ {limit_message}",
+                    reply_to_message_id=update.message.message_id,
+                )
+                return
+
+        await chat.send_action("typing")
+
+        # Progress message with Stop button (same as agentic_text)
+        interrupt_event = asyncio.Event()
+        stop_kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Stop", callback_data=f"stop:{user_id}")]]
+        )
+        progress_msg = await update.message.reply_text(
+            "Working...",
+            reply_markup=stop_kb,
+            reply_to_message_id=update.message.message_id,
+        )
+
+        # Register active request for stop callback
+        active_request = ActiveRequest(
+            user_id=user_id,
+            interrupt_event=interrupt_event,
+            progress_msg=progress_msg,
+        )
+        self._active_requests[user_id] = active_request
+
+        claude_integration = context.bot_data.get("claude_integration")
+        if not claude_integration:
+            self._active_requests.pop(user_id, None)
+            await progress_msg.edit_text(
+                "Claude integration not available. Check configuration.",
+                reply_markup=None,
+            )
+            return
+
+        current_dir = context.user_data.get(
+            "current_directory", self.settings.approved_directory
+        )
+        session_id = context.user_data.get("claude_session_id")
+        force_new = bool(context.user_data.get("force_new_session"))
+
+        # Stream callback (NO draft streaming in groups)
+        verbose_level = self._get_verbose_level(context)
+        tool_log: List[Dict[str, Any]] = []
+        start_time = time.time()
+        mcp_images: List[ImageAttachment] = []
+
+        on_stream = self._make_stream_callback(
+            verbose_level,
+            progress_msg,
+            tool_log,
+            start_time,
+            reply_markup=stop_kb,
+            mcp_images=mcp_images,
+            approved_directory=self.settings.approved_directory,
+            draft_streamer=None,  # No drafts in groups
+            interrupt_event=interrupt_event,
+            update=update,
+            context=context,
+        )
+
+        heartbeat = self._start_typing_heartbeat(chat)
+
+        success = True
+        try:
+            claude_response = await claude_integration.run_command(
+                prompt=text,
+                working_directory=current_dir,
+                user_id=user_id,
+                session_id=session_id,
+                on_stream=on_stream,
+                force_new=force_new,
+                interrupt_event=interrupt_event,
+            )
+
+            if force_new:
+                context.user_data["force_new_session"] = False
+
+            context.user_data["claude_session_id"] = claude_response.session_id
+
+            from .handlers.message import _update_working_directory_from_claude_response
+
+            _update_working_directory_from_claude_response(
+                claude_response, context, self.settings, user_id
+            )
+
+            storage = context.bot_data.get("storage")
+            if storage:
+                try:
+                    await storage.save_claude_interaction(
+                        user_id=user_id,
+                        session_id=claude_response.session_id,
+                        prompt=text,
+                        response=claude_response,
+                        ip_address=None,
+                    )
+                except Exception as e:
+                    logger.warning("Failed to log interaction", error=str(e))
+
+            from .utils.formatting import ResponseFormatter
+
+            formatter = ResponseFormatter(self.settings)
+
+            response_content = claude_response.content
+            if claude_response.interrupted:
+                response_content = (
+                    response_content or ""
+                ) + "\n\n_(Interrupted by user)_"
+
+            formatted_messages = formatter.format_claude_response(response_content)
+
+        except Exception as e:
+            success = False
+            logger.error("Claude integration failed", error=str(e), user_id=user_id)
+            from .handlers.message import _format_error_message
+            from .utils.formatting import FormattedMessage
+
+            formatted_messages = [
+                FormattedMessage(_format_error_message(e), parse_mode="HTML")
+            ]
+        finally:
+            heartbeat.cancel()
+            self._active_requests.pop(user_id, None)
+
+        try:
+            await progress_msg.delete()
+        except Exception:
+            logger.debug("Failed to delete progress message, ignoring")
+
+        images: List[ImageAttachment] = mcp_images
+
+        # Send response (always quote in groups)
+        caption_sent = False
+        if images and len(formatted_messages) == 1:
+            msg = formatted_messages[0]
+            if msg.text and len(msg.text) <= 1024:
+                try:
+                    caption_sent = await self._send_images(
+                        update,
+                        images,
+                        reply_to_message_id=update.message.message_id,
+                        caption=msg.text,
+                    )
+                except Exception:
+                    logger.debug("Failed to send images with caption", user_id=user_id)
+
+        if not caption_sent:
+            if images:
+                try:
+                    await self._send_images(
+                        update,
+                        images,
+                        reply_to_message_id=update.message.message_id,
+                    )
+                except Exception:
+                    logger.debug("Failed to send images", user_id=user_id)
+
+            for msg in formatted_messages:
+                try:
+                    await update.message.reply_text(
+                        msg.text,
+                        parse_mode=msg.parse_mode,
+                        reply_to_message_id=update.message.message_id,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "Group response send failed",
+                        error=str(e),
+                        user_id=user_id,
+                    )
+                    break
+
     async def _handle_agentic_media_message(
         self,
         *,
@@ -1510,6 +1807,8 @@ class MessageOrchestrator:
             time.time(),
             mcp_images=mcp_images_media,
             approved_directory=self.settings.approved_directory,
+            update=update,
+            context=context,
         )
 
         heartbeat = self._start_typing_heartbeat(chat)
