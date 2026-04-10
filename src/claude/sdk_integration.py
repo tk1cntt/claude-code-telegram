@@ -520,6 +520,17 @@ class ClaudeSDKManager:
                 if self.config.claude_disable_budget
                 else (self.config.claude_max_cost_per_request or None)
             )
+
+            # Pass API timeout to CLI via env — overrides settings.json
+            # Use 24 hours max to prevent overflow; 0 means use CLI default
+            timeout_sec = self.config.claude_timeout_seconds
+            timeout_ms = str(int(timeout_sec * 1000)) if timeout_sec > 0 else "86400000"
+            cli_env = {
+                "API_TIMEOUT_MS": timeout_ms,
+                "BASH_DEFAULT_TIMEOUT_MS": "1800000",  # 30 min for bash commands
+                "BASH_MAX_TIMEOUT_MS": "7200000",      # 2 hours for long bash commands
+            }
+
             options = ClaudeAgentOptions(
                 max_turns=self.config.claude_max_turns,
                 model=self.config.claude_model or None,
@@ -538,6 +549,7 @@ class ClaudeSDKManager:
                 setting_sources=["project"],
                 stderr=_stderr_callback,
                 max_buffer_size=10 * 1024 * 1024,  # 10MB — prevent overflow on large sessions
+                env=cli_env,
             )
 
             # Pass MCP server configuration if enabled
