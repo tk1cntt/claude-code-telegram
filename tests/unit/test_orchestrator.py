@@ -83,7 +83,7 @@ def deps():
 
 
 def test_agentic_registers_15_commands(agentic_settings, deps):
-    """Agentic mode registers start, help, new, status, verbose, repo, cd, pwd,
+    """Agentic mode registers start, help, new, status, verbose, skills, repo, cd, pwd,
     projects, export, actions, git, plan, act, restart commands."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     app = MagicMock()
@@ -101,8 +101,9 @@ def test_agentic_registers_15_commands(agentic_settings, deps):
     ]
     commands = [h[0][0].commands for h in cmd_handlers]
 
-    assert len(cmd_handlers) == 15
+    assert len(cmd_handlers) == 16
     assert frozenset({"start"}) in commands
+    assert frozenset({"skills"}) in commands
     assert frozenset({"help"}) in commands
     assert frozenset({"new"}) in commands
     assert frozenset({"status"}) in commands
@@ -159,8 +160,8 @@ def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
         if isinstance(call[0][0], CallbackQueryHandler)
     ]
 
-    # 5 message handlers (text, document, photo, voice, unknown commands passthrough)
-    assert len(msg_handlers) == 5
+    # 6 message handlers (text, document, photo, voice, unknown commands passthrough, group @mention)
+    assert len(msg_handlers) == 6
     # 2 callback handlers (stop: + cd:)
     assert len(cb_handlers) == 2
 
