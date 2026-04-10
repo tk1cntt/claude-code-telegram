@@ -70,6 +70,7 @@ class Storage:
         prompt: str,
         response: ClaudeResponse,
         ip_address: Optional[str] = None,
+        bot_id: str = "default",
     ):
         """Save complete Claude interaction."""
         logger.info(
@@ -90,6 +91,7 @@ class Storage:
             cost=response.cost,
             duration_ms=response.duration_ms,
             error=response.error_type if response.is_error else None,
+            bot_id=bot_id,
         )
 
         message_id = await self.messages.save_message(message)
@@ -106,14 +108,15 @@ class Storage:
                     timestamp=datetime.now(UTC),
                     success=not response.is_error,
                     error_message=response.error_type if response.is_error else None,
+                    bot_id=bot_id,
                 )
                 await self.tools.save_tool_usage(tool_usage)
 
         # Update cost tracking
-        await self.costs.update_daily_cost(user_id, response.cost)
+        await self.costs.update_daily_cost(user_id, response.cost, bot_id=bot_id)
 
         # Update user stats
-        user = await self.users.get_user(user_id)
+        user = await self.users.get_user(user_id, bot_id=bot_id)
         if user:
             user.total_cost += response.cost
             user.message_count += 1
@@ -121,7 +124,7 @@ class Storage:
             await self.users.update_user(user)
 
         # Update session stats
-        session = await self.sessions.get_session(session_id)
+        session = await self.sessions.get_session(session_id, bot_id=bot_id)
         if session:
             session.total_cost += response.cost
             session.total_turns += response.num_turns
@@ -145,14 +148,15 @@ class Storage:
             success=not response.is_error,
             timestamp=datetime.now(UTC),
             ip_address=ip_address,
+            bot_id=bot_id,
         )
         await self.audit.log_event(audit_event)
 
     async def get_or_create_user(
-        self, user_id: int, username: Optional[str] = None
+        self, user_id: int, username: Optional[str] = None, bot_id: str = "default"
     ) -> UserModel:
         """Get or create user."""
-        user = await self.users.get_user(user_id)
+        user = await self.users.get_user(user_id, bot_id=bot_id)
 
         if not user:
             logger.info("Creating new user", user_id=user_id, username=username)
@@ -162,13 +166,14 @@ class Storage:
                 first_seen=datetime.now(UTC),
                 last_active=datetime.now(UTC),
                 is_allowed=False,  # Default to not allowed
+                bot_id=bot_id,
             )
             await self.users.create_user(user)
 
         return user
 
     async def create_session(
-        self, user_id: int, project_path: str, session_id: str
+        self, user_id: int, project_path: str, session_id: str, bot_id: str = "default"
     ) -> SessionModel:
         """Create new session."""
         session = SessionModel(
@@ -177,12 +182,13 @@ class Storage:
             project_path=project_path,
             created_at=datetime.now(UTC),
             last_used=datetime.now(UTC),
+            bot_id=bot_id,
         )
 
         await self.sessions.create_session(session)
 
         # Update user session count
-        user = await self.users.get_user(user_id)
+        user = await self.users.get_user(user_id, bot_id=bot_id)
         if user:
             user.session_count += 1
             await self.users.update_user(user)
@@ -196,6 +202,7 @@ class Storage:
         event_data: Dict[str, Any],
         success: bool = True,
         ip_address: Optional[str] = None,
+        bot_id: str = "default",
     ):
         """Log security-related event."""
         audit_event = AuditLogModel(
@@ -206,6 +213,7 @@ class Storage:
             success=success,
             timestamp=datetime.now(UTC),
             ip_address=ip_address,
+            bot_id=bot_id,
         )
         await self.audit.log_event(audit_event)
 
@@ -215,6 +223,7 @@ class Storage:
         event_type: str,
         event_data: Dict[str, Any],
         success: bool = True,
+        bot_id: str = "default",
     ):
         """Log bot-related event."""
         audit_event = AuditLogModel(
@@ -224,19 +233,20 @@ class Storage:
             event_data=event_data,
             success=success,
             timestamp=datetime.now(UTC),
+            bot_id=bot_id,
         )
         await self.audit.log_event(audit_event)
 
     # Convenience methods
 
-    async def is_user_allowed(self, user_id: int) -> bool:
+    async def is_user_allowed(self, user_id: int, bot_id: str = "default") -> bool:
         """Check if user is allowed."""
-        user = await self.users.get_user(user_id)
+        user = await self.users.get_user(user_id, bot_id=bot_id)
         return user.is_allowed if user else False
 
-    async def get_user_session_summary(self, user_id: int) -> Dict[str, Any]:
+    async def get_user_session_summary(self, user_id: int, bot_id: str = "default") -> Dict[str, Any]:
         """Get user session summary."""
-        sessions = await self.sessions.get_user_sessions(user_id, active_only=False)
+        sessions = await self.sessions.get_user_sessions(user_id, active_only=False, bot_id=bot_id)
         active_sessions = [s for s in sessions if s.is_active]
 
         return {
@@ -248,15 +258,15 @@ class Storage:
         }
 
     async def get_session_history(
-        self, session_id: str, limit: int = 50
+        self, session_id: str, limit: int = 50, bot_id: str = "default"
     ) -> Dict[str, Any]:
         """Get session history with messages and tools."""
-        session = await self.sessions.get_session(session_id)
+        session = await self.sessions.get_session(session_id, bot_id=bot_id)
         if not session:
             return None
 
-        messages = await self.messages.get_session_messages(session_id, limit)
-        tools = await self.tools.get_session_tool_usage(session_id)
+        messages = await self.messages.get_session_messages(session_id, limit, bot_id=bot_id)
+        tools = await self.tools.get_session_tool_usage(session_id, bot_id=bot_id)
 
         return {
             "session": session.to_dict(),
@@ -264,38 +274,38 @@ class Storage:
             "tool_usage": [t.to_dict() for t in tools],
         }
 
-    async def cleanup_old_data(self, days: int = 30) -> Dict[str, int]:
+    async def cleanup_old_data(self, days: int = 30, bot_id: str = "default") -> Dict[str, int]:
         """Cleanup old data."""
         logger.info("Starting data cleanup", days=days)
 
         # Cleanup old sessions
-        sessions_cleaned = await self.sessions.cleanup_old_sessions(days)
+        sessions_cleaned = await self.sessions.cleanup_old_sessions(days, bot_id=bot_id)
 
         logger.info("Data cleanup complete", sessions_cleaned=sessions_cleaned)
 
         return {"sessions_cleaned": sessions_cleaned}
 
-    async def get_user_dashboard(self, user_id: int) -> Dict[str, Any]:
+    async def get_user_dashboard(self, user_id: int, bot_id: str = "default") -> Dict[str, Any]:
         """Get comprehensive user dashboard data."""
         # Get user info
-        user = await self.users.get_user(user_id)
+        user = await self.users.get_user(user_id, bot_id=bot_id)
         if not user:
             return None
 
         # Get user stats
-        stats = await self.analytics.get_user_stats(user_id)
+        stats = await self.analytics.get_user_stats(user_id, bot_id=bot_id)
 
         # Get recent sessions
-        sessions = await self.sessions.get_user_sessions(user_id, active_only=True)
+        sessions = await self.sessions.get_user_sessions(user_id, active_only=True, bot_id=bot_id)
 
         # Get recent messages
-        messages = await self.messages.get_user_messages(user_id, limit=10)
+        messages = await self.messages.get_user_messages(user_id, limit=10, bot_id=bot_id)
 
         # Get recent audit log
-        audit_logs = await self.audit.get_user_audit_log(user_id, limit=20)
+        audit_logs = await self.audit.get_user_audit_log(user_id, limit=20, bot_id=bot_id)
 
         # Get daily costs
-        daily_costs = await self.costs.get_user_daily_costs(user_id, days=30)
+        daily_costs = await self.costs.get_user_daily_costs(user_id, days=30, bot_id=bot_id)
 
         return {
             "user": user.to_dict(),
@@ -306,22 +316,22 @@ class Storage:
             "daily_costs": [c.to_dict() for c in daily_costs],
         }
 
-    async def get_admin_dashboard(self) -> Dict[str, Any]:
+    async def get_admin_dashboard(self, bot_id: str = "default") -> Dict[str, Any]:
         """Get admin dashboard data."""
         # Get system stats
-        system_stats = await self.analytics.get_system_stats()
+        system_stats = await self.analytics.get_system_stats(bot_id=bot_id)
 
         # Get all users
-        users = await self.users.get_all_users()
+        users = await self.users.get_all_users(bot_id=bot_id)
 
         # Get recent audit log
-        recent_audit = await self.audit.get_recent_audit_log(hours=24)
+        recent_audit = await self.audit.get_recent_audit_log(hours=24, bot_id=bot_id)
 
         # Get total costs
-        total_costs = await self.costs.get_total_costs(days=30)
+        total_costs = await self.costs.get_total_costs(days=30, bot_id=bot_id)
 
         # Get tool stats
-        tool_stats = await self.tools.get_tool_stats()
+        tool_stats = await self.tools.get_tool_stats(bot_id=bot_id)
 
         return {
             "system_stats": system_stats,

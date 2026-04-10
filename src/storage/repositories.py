@@ -33,11 +33,11 @@ class UserRepository:
         """Initialize repository."""
         self.db = db_manager
 
-    async def get_user(self, user_id: int) -> Optional[UserModel]:
+    async def get_user(self, user_id: int, bot_id: str = "default") -> Optional[UserModel]:
         """Get user by ID."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
-                "SELECT * FROM users WHERE user_id = ?", (user_id,)
+                "SELECT * FROM users WHERE user_id = ? AND bot_id = ?", (user_id, bot_id)
             )
             row = await cursor.fetchone()
             return UserModel.from_row(row) if row else None
@@ -48,12 +48,13 @@ class UserRepository:
             await conn.execute(
                 """
                 INSERT INTO users
-                (user_id, telegram_username, first_seen,
+                (user_id, bot_id, telegram_username, first_seen,
                  last_active, is_allowed)
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
             """,
                 (
                     user.user_id,
+                    user.bot_id,
                     user.telegram_username,
                     user.first_seen or datetime.now(UTC),
                     user.last_active or datetime.now(UTC),
@@ -75,7 +76,7 @@ class UserRepository:
                 UPDATE users
                 SET telegram_username = ?, last_active = ?,
                     total_cost = ?, message_count = ?, session_count = ?
-                WHERE user_id = ?
+                WHERE user_id = ? AND bot_id = ?
             """,
                 (
                     user.telegram_username,
@@ -84,33 +85,39 @@ class UserRepository:
                     user.message_count,
                     user.session_count,
                     user.user_id,
+                    user.bot_id,
                 ),
             )
             await conn.commit()
 
-    async def get_allowed_users(self) -> List[int]:
+    async def get_allowed_users(self, bot_id: str = "default") -> List[int]:
         """Get list of allowed user IDs."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
-                "SELECT user_id FROM users WHERE is_allowed = TRUE"
+                "SELECT user_id FROM users WHERE is_allowed = TRUE AND bot_id = ?",
+                (bot_id,),
             )
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
 
-    async def set_user_allowed(self, user_id: int, allowed: bool):
+    async def set_user_allowed(self, user_id: int, allowed: bool, bot_id: str = "default"):
         """Set user allowed status."""
         async with self.db.get_connection() as conn:
             await conn.execute(
-                "UPDATE users SET is_allowed = ? WHERE user_id = ?", (allowed, user_id)
+                "UPDATE users SET is_allowed = ? WHERE user_id = ? AND bot_id = ?",
+                (allowed, user_id, bot_id),
             )
             await conn.commit()
 
             logger.info("Updated user permissions", user_id=user_id, allowed=allowed)
 
-    async def get_all_users(self) -> List[UserModel]:
+    async def get_all_users(self, bot_id: str = "default") -> List[UserModel]:
         """Get all users."""
         async with self.db.get_connection() as conn:
-            cursor = await conn.execute("SELECT * FROM users ORDER BY first_seen DESC")
+            cursor = await conn.execute(
+                "SELECT * FROM users WHERE bot_id = ? ORDER BY first_seen DESC",
+                (bot_id,),
+            )
             rows = await cursor.fetchall()
             return [UserModel.from_row(row) for row in rows]
 
@@ -122,11 +129,12 @@ class SessionRepository:
         """Initialize repository."""
         self.db = db_manager
 
-    async def get_session(self, session_id: str) -> Optional[SessionModel]:
+    async def get_session(self, session_id: str, bot_id: str = "default") -> Optional[SessionModel]:
         """Get session by ID."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
-                "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
+                "SELECT * FROM sessions WHERE session_id = ? AND bot_id = ?",
+                (session_id, bot_id),
             )
             row = await cursor.fetchone()
             return SessionModel.from_row(row) if row else None
@@ -137,11 +145,12 @@ class SessionRepository:
             await conn.execute(
                 """
                 INSERT INTO sessions
-                (session_id, user_id, project_path, created_at, last_used)
-                VALUES (?, ?, ?, ?, ?)
+                (session_id, bot_id, user_id, project_path, created_at, last_used)
+                VALUES (?, ?, ?, ?, ?, ?)
             """,
                 (
                     session.session_id,
+                    session.bot_id,
                     session.user_id,
                     session.project_path,
                     session.created_at,
@@ -165,7 +174,7 @@ class SessionRepository:
                 UPDATE sessions
                 SET last_used = ?, total_cost = ?, total_turns = ?,
                     message_count = ?, is_active = ?
-                WHERE session_id = ?
+                WHERE session_id = ? AND bot_id = ?
             """,
                 (
                     session.last_used,
@@ -174,17 +183,18 @@ class SessionRepository:
                     session.message_count,
                     session.is_active,
                     session.session_id,
+                    session.bot_id,
                 ),
             )
             await conn.commit()
 
     async def get_user_sessions(
-        self, user_id: int, active_only: bool = True
+        self, user_id: int, active_only: bool = True, bot_id: str = "default"
     ) -> List[SessionModel]:
         """Get sessions for user."""
         async with self.db.get_connection() as conn:
-            query = "SELECT * FROM sessions WHERE user_id = ?"
-            params = [user_id]
+            query = "SELECT * FROM sessions WHERE user_id = ? AND bot_id = ?"
+            params: list = [user_id, bot_id]
 
             if active_only:
                 query += " AND is_active = TRUE"
@@ -195,7 +205,7 @@ class SessionRepository:
             rows = await cursor.fetchall()
             return [SessionModel.from_row(row) for row in rows]
 
-    async def cleanup_old_sessions(self, days: int = 30) -> int:
+    async def cleanup_old_sessions(self, days: int = 30, bot_id: str = "default") -> int:
         """Mark old sessions as inactive."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
@@ -204,8 +214,9 @@ class SessionRepository:
                 SET is_active = FALSE
                 WHERE last_used < datetime('now', '-' || ? || ' days')
                   AND is_active = TRUE
+                  AND bot_id = ?
             """,
-                (days,),
+                (days, bot_id),
             )
             await conn.commit()
 
@@ -213,16 +224,16 @@ class SessionRepository:
             logger.info("Cleaned up old sessions", count=affected, days=days)
             return affected
 
-    async def get_sessions_by_project(self, project_path: str) -> List[SessionModel]:
+    async def get_sessions_by_project(self, project_path: str, bot_id: str = "default") -> List[SessionModel]:
         """Get sessions for a specific project."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM sessions
-                WHERE project_path = ? AND is_active = TRUE
+                WHERE project_path = ? AND is_active = TRUE AND bot_id = ?
                 ORDER BY last_used DESC
             """,
-                (project_path,),
+                (project_path, bot_id),
             )
             rows = await cursor.fetchall()
             return [SessionModel.from_row(row) for row in rows]
@@ -395,12 +406,13 @@ class MessageRepository:
             cursor = await conn.execute(
                 """
                 INSERT INTO messages
-                (session_id, user_id, timestamp, prompt,
+                (session_id, bot_id, user_id, timestamp, prompt,
                  response, cost, duration_ms, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 (
                     message.session_id,
+                    message.bot_id,
                     message.user_id,
                     message.timestamp,
                     message.prompt,
@@ -414,49 +426,50 @@ class MessageRepository:
             return cursor.lastrowid
 
     async def get_session_messages(
-        self, session_id: str, limit: int = 50
+        self, session_id: str, limit: int = 50, bot_id: str = "default"
     ) -> List[MessageModel]:
         """Get messages for session."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM messages
-                WHERE session_id = ?
+                WHERE session_id = ? AND bot_id = ?
                 ORDER BY timestamp DESC
                 LIMIT ?
             """,
-                (session_id, limit),
+                (session_id, bot_id, limit),
             )
             rows = await cursor.fetchall()
             return [MessageModel.from_row(row) for row in rows]
 
     async def get_user_messages(
-        self, user_id: int, limit: int = 100
+        self, user_id: int, limit: int = 100, bot_id: str = "default"
     ) -> List[MessageModel]:
         """Get messages for user."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM messages
-                WHERE user_id = ?
+                WHERE user_id = ? AND bot_id = ?
                 ORDER BY timestamp DESC
                 LIMIT ?
             """,
-                (user_id, limit),
+                (user_id, bot_id, limit),
             )
             rows = await cursor.fetchall()
             return [MessageModel.from_row(row) for row in rows]
 
-    async def get_recent_messages(self, hours: int = 24) -> List[MessageModel]:
+    async def get_recent_messages(self, hours: int = 24, bot_id: str = "default") -> List[MessageModel]:
         """Get recent messages."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM messages
                 WHERE timestamp > datetime('now', '-' || ? || ' hours')
+                  AND bot_id = ?
                 ORDER BY timestamp DESC
             """,
-                (hours,),
+                (hours, bot_id),
             )
             rows = await cursor.fetchall()
             return [MessageModel.from_row(row) for row in rows]
@@ -479,12 +492,13 @@ class ToolUsageRepository:
             cursor = await conn.execute(
                 """
                 INSERT INTO tool_usage
-                (session_id, message_id, tool_name, tool_input,
+                (session_id, bot_id, message_id, tool_name, tool_input,
                  timestamp, success, error_message)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 (
                     tool_usage.session_id,
+                    tool_usage.bot_id,
                     tool_usage.message_id,
                     tool_usage.tool_name,
                     tool_input_json,
@@ -496,36 +510,36 @@ class ToolUsageRepository:
             await conn.commit()
             return cursor.lastrowid
 
-    async def get_session_tool_usage(self, session_id: str) -> List[ToolUsageModel]:
+    async def get_session_tool_usage(self, session_id: str, bot_id: str = "default") -> List[ToolUsageModel]:
         """Get tool usage for session."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM tool_usage
-                WHERE session_id = ?
+                WHERE session_id = ? AND bot_id = ?
                 ORDER BY timestamp DESC
             """,
-                (session_id,),
+                (session_id, bot_id),
             )
             rows = await cursor.fetchall()
             return [ToolUsageModel.from_row(row) for row in rows]
 
-    async def get_user_tool_usage(self, user_id: int) -> List[ToolUsageModel]:
+    async def get_user_tool_usage(self, user_id: int, bot_id: str = "default") -> List[ToolUsageModel]:
         """Get tool usage for user."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT tu.* FROM tool_usage tu
                 JOIN sessions s ON tu.session_id = s.session_id
-                WHERE s.user_id = ?
+                WHERE s.user_id = ? AND s.bot_id = ? AND tu.bot_id = ?
                 ORDER BY tu.timestamp DESC
             """,
-                (user_id,),
+                (user_id, bot_id, bot_id),
             )
             rows = await cursor.fetchall()
             return [ToolUsageModel.from_row(row) for row in rows]
 
-    async def get_tool_stats(self) -> List[Dict[str, any]]:
+    async def get_tool_stats(self, bot_id: str = "default") -> List[Dict[str, any]]:
         """Get tool usage statistics."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
@@ -537,9 +551,11 @@ class ToolUsageRepository:
                     SUM(CASE WHEN success = TRUE THEN 1 ELSE 0 END) as success_count,
                     SUM(CASE WHEN success = FALSE THEN 1 ELSE 0 END) as error_count
                 FROM tool_usage
+                WHERE bot_id = ?
                 GROUP BY tool_name
                 ORDER BY usage_count DESC
-            """
+            """,
+                (bot_id,),
             )
             rows = await cursor.fetchall()
             return [dict(row) for row in rows]
@@ -562,11 +578,12 @@ class AuditLogRepository:
             cursor = await conn.execute(
                 """
                 INSERT INTO audit_log
-                (user_id, event_type, event_data, success, timestamp, ip_address)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (user_id, bot_id, event_type, event_data, success, timestamp, ip_address)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
                 (
                     audit_log.user_id,
+                    audit_log.bot_id,
                     audit_log.event_type,
                     event_data_json,
                     audit_log.success,
@@ -578,32 +595,33 @@ class AuditLogRepository:
             return cursor.lastrowid
 
     async def get_user_audit_log(
-        self, user_id: int, limit: int = 100
+        self, user_id: int, limit: int = 100, bot_id: str = "default"
     ) -> List[AuditLogModel]:
         """Get audit log for user."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM audit_log
-                WHERE user_id = ?
+                WHERE user_id = ? AND bot_id = ?
                 ORDER BY timestamp DESC
                 LIMIT ?
             """,
-                (user_id, limit),
+                (user_id, bot_id, limit),
             )
             rows = await cursor.fetchall()
             return [AuditLogModel.from_row(row) for row in rows]
 
-    async def get_recent_audit_log(self, hours: int = 24) -> List[AuditLogModel]:
+    async def get_recent_audit_log(self, hours: int = 24, bot_id: str = "default") -> List[AuditLogModel]:
         """Get recent audit log entries."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM audit_log
                 WHERE timestamp > datetime('now', '-' || ? || ' hours')
+                  AND bot_id = ?
                 ORDER BY timestamp DESC
             """,
-                (hours,),
+                (hours, bot_id),
             )
             rows = await cursor.fetchall()
             return [AuditLogModel.from_row(row) for row in rows]
@@ -616,7 +634,9 @@ class CostTrackingRepository:
         """Initialize repository."""
         self.db = db_manager
 
-    async def update_daily_cost(self, user_id: int, cost: float, date: str = None):
+    async def update_daily_cost(
+        self, user_id: int, cost: float, date: str = None, bot_id: str = "default"
+    ):
         """Update daily cost for user."""
         if not date:
             date = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -624,34 +644,34 @@ class CostTrackingRepository:
         async with self.db.get_connection() as conn:
             await conn.execute(
                 """
-                INSERT INTO cost_tracking (user_id, date, daily_cost, request_count)
-                VALUES (?, ?, ?, 1)
+                INSERT INTO cost_tracking (user_id, bot_id, date, daily_cost, request_count)
+                VALUES (?, ?, ?, ?, 1)
                 ON CONFLICT(user_id, date)
                 DO UPDATE SET
                     daily_cost = daily_cost + ?,
                     request_count = request_count + 1
             """,
-                (user_id, date, cost, cost),
+                (user_id, bot_id, date, cost, cost),
             )
             await conn.commit()
 
     async def get_user_daily_costs(
-        self, user_id: int, days: int = 30
+        self, user_id: int, days: int = 30, bot_id: str = "default"
     ) -> List[CostTrackingModel]:
         """Get user's daily costs."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT * FROM cost_tracking
-                WHERE user_id = ? AND date >= date('now', '-' || ? || ' days')
+                WHERE user_id = ? AND bot_id = ? AND date >= date('now', '-' || ? || ' days')
                 ORDER BY date DESC
             """,
-                (user_id, days),
+                (user_id, bot_id, days),
             )
             rows = await cursor.fetchall()
             return [CostTrackingModel.from_row(row) for row in rows]
 
-    async def get_total_costs(self, days: int = 30) -> List[Dict[str, any]]:
+    async def get_total_costs(self, days: int = 30, bot_id: str = "default") -> List[Dict[str, any]]:
         """Get total costs by day."""
         async with self.db.get_connection() as conn:
             cursor = await conn.execute(
@@ -662,11 +682,11 @@ class CostTrackingRepository:
                     SUM(request_count) as total_requests,
                     COUNT(DISTINCT user_id) as active_users
                 FROM cost_tracking
-                WHERE date >= date('now', '-' || ? || ' days')
+                WHERE date >= date('now', '-' || ? || ' days') AND bot_id = ?
                 GROUP BY date
                 ORDER BY date DESC
             """,
-                (days,),
+                (days, bot_id),
             )
             rows = await cursor.fetchall()
             return [dict(row) for row in rows]
@@ -679,7 +699,7 @@ class AnalyticsRepository:
         """Initialize repository."""
         self.db = db_manager
 
-    async def get_user_stats(self, user_id: int) -> Dict[str, any]:
+    async def get_user_stats(self, user_id: int, bot_id: str = "default") -> Dict[str, any]:
         """Get user statistics."""
         async with self.db.get_connection() as conn:
             # User summary
@@ -693,9 +713,9 @@ class AnalyticsRepository:
                     MAX(timestamp) as last_activity,
                     AVG(duration_ms) as avg_duration
                 FROM messages
-                WHERE user_id = ?
+                WHERE user_id = ? AND bot_id = ?
             """,
-                (user_id,),
+                (user_id, bot_id),
             )
 
             summary = dict(await cursor.fetchone())
@@ -709,11 +729,11 @@ class AnalyticsRepository:
                     SUM(cost) as cost,
                     COUNT(DISTINCT session_id) as sessions
                 FROM messages
-                WHERE user_id = ? AND timestamp >= datetime('now', '-30 days')
+                WHERE user_id = ? AND bot_id = ? AND timestamp >= datetime('now', '-30 days')
                 GROUP BY date(timestamp)
                 ORDER BY date DESC
             """,
-                (user_id,),
+                (user_id, bot_id),
             )
 
             daily_usage = [dict(row) for row in await cursor.fetchall()]
@@ -726,12 +746,12 @@ class AnalyticsRepository:
                     COUNT(*) as usage_count
                 FROM tool_usage tu
                 JOIN sessions s ON tu.session_id = s.session_id
-                WHERE s.user_id = ?
+                WHERE s.user_id = ? AND s.bot_id = ? AND tu.bot_id = ?
                 GROUP BY tu.tool_name
                 ORDER BY usage_count DESC
                 LIMIT 10
             """,
-                (user_id,),
+                (user_id, bot_id, bot_id),
             )
 
             top_tools = [dict(row) for row in await cursor.fetchall()]
@@ -742,7 +762,7 @@ class AnalyticsRepository:
                 "top_tools": top_tools,
             }
 
-    async def get_system_stats(self) -> Dict[str, any]:
+    async def get_system_stats(self, bot_id: str = "default") -> Dict[str, any]:
         """Get system-wide statistics."""
         async with self.db.get_connection() as conn:
             # Overall stats
@@ -755,7 +775,9 @@ class AnalyticsRepository:
                     SUM(cost) as total_cost,
                     AVG(duration_ms) as avg_duration
                 FROM messages
-            """
+                WHERE bot_id = ?
+                """,
+                (bot_id,),
             )
 
             overall = dict(await cursor.fetchone())
@@ -765,8 +787,9 @@ class AnalyticsRepository:
                 """
                 SELECT COUNT(DISTINCT user_id) as active_users
                 FROM messages
-                WHERE timestamp > datetime('now', '-7 days')
-            """
+                WHERE timestamp > datetime('now', '-7 days') AND bot_id = ?
+                """,
+                (bot_id,),
             )
 
             active_users = (await cursor.fetchone())[0]
@@ -782,10 +805,12 @@ class AnalyticsRepository:
                     COUNT(m.message_id) as total_messages
                 FROM messages m
                 JOIN users u ON m.user_id = u.user_id
+                WHERE m.bot_id = ? AND u.bot_id = ?
                 GROUP BY u.user_id
                 ORDER BY total_cost DESC
                 LIMIT 10
-            """
+                """,
+                (bot_id, bot_id),
             )
 
             top_users = [dict(row) for row in await cursor.fetchall()]
@@ -798,10 +823,12 @@ class AnalyticsRepository:
                     COUNT(*) as usage_count,
                     COUNT(DISTINCT session_id) as sessions_used
                 FROM tool_usage
+                WHERE bot_id = ?
                 GROUP BY tool_name
                 ORDER BY usage_count DESC
                 LIMIT 10
-            """
+                """,
+                (bot_id,),
             )
 
             tool_stats = [dict(row) for row in await cursor.fetchall()]
@@ -815,10 +842,11 @@ class AnalyticsRepository:
                     COUNT(*) as total_messages,
                     SUM(cost) as total_cost
                 FROM messages
-                WHERE timestamp >= datetime('now', '-30 days')
+                WHERE timestamp >= datetime('now', '-30 days') AND bot_id = ?
                 GROUP BY date(timestamp)
                 ORDER BY date DESC
-            """
+                """,
+                (bot_id,),
             )
 
             daily_activity = [dict(row) for row in await cursor.fetchall()]
