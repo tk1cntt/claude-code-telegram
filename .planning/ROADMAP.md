@@ -140,6 +140,16 @@ Plans:
 - [x] 07-02: Agentic mode expansion — audit và fill gaps vs classic mode
 - [x] 07-03: Agentic streaming integration — áp dụng streaming/interrupt vào agentic mode
 
+### Phase 07.3: CLI vs SDK Analysis (INSERTED)
+
+**Goal:** Investigate differences between real Claude CLI and SDK bundled CLI, provide solution
+**Requirements**: TBD
+**Depends on:** Phase 7
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 07.3 to break down)
+
 ### Phase 7.2: Group @mention response with allowed user IDs
 **Goal:** Bot lắng nghe @botname mentions trong nhóm, chỉ trả lời người dùng được phép
 **Depends on**: Phase 7
