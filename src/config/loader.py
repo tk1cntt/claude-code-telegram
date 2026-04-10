@@ -25,10 +25,43 @@ def is_multi_bot_mode() -> bool:
     return Path(path).exists()
 
 
+def _load_first_bot_for_compat(
+    multi_path: Path,
+    env: Optional[str],
+    config_file: Optional[Path],
+) -> Settings:
+    """Load multi-bot config and return first bot's settings for backward compat.
+
+    Allows existing code that calls load_config() (expecting single Settings)
+    to work unchanged in multi-bot mode.
+    """
+    multi_path = Path(multi_path)
+    if not multi_path.exists():
+        raise ConfigurationError(
+            f"MULTI_BOT_CONFIG points to non-existent file: {multi_path}"
+        )
+
+    _, bot_settings_list = load_all_bot_configs(multi_path, env, config_file)
+
+    if not bot_settings_list:
+        raise ConfigurationError("Multi-bot config has no bots defined")
+
+    logger.info(
+        "Multi-bot mode: returning first bot for compat",
+        bot_id=bot_settings_list[0].telegram_bot_username,
+        total_bots=len(bot_settings_list),
+    )
+
+    return bot_settings_list[0]
+
+
 def load_config(
     env: Optional[str] = None, config_file: Optional[Path] = None
 ) -> Settings:
     """Load configuration based on environment.
+
+    In multi-bot mode (MULTI_BOT_CONFIG env var set), returns the first bot's
+    settings for backward compatibility with existing single-call code.
 
     Args:
         env: Environment name (development, testing, production)
@@ -40,6 +73,13 @@ def load_config(
     Raises:
         ConfigurationError: If configuration is invalid
     """
+    # Check for multi-bot mode — return first bot for backward compat
+    multi_bot_path_str = os.getenv("MULTI_BOT_CONFIG")
+    if multi_bot_path_str:
+        return _load_first_bot_for_compat(
+            Path(multi_bot_path_str), env, config_file
+        )
+
     # Load .env file explicitly
     env_file = config_file or Path(".env")
     if env_file.exists():
@@ -206,6 +246,18 @@ def create_bot_settings(
     # Start with global settings dict (SecretStr preserved as-is via model_dump)
     values: dict[str, Any] = global_settings.model_dump()
 
+    # Preserve None SecretStr fields — model_dump converts None → SecretStr('')
+    # and pydantic coerces empty SecretStr back to empty on re-creation
+    for key in [
+        "auth_token_secret",
+        "anthropic_api_key",
+        "mistral_api_key",
+        "openai_api_key",
+    ]:
+        original = getattr(global_settings, key, None)
+        if original is None or (isinstance(original, SecretStr) and original.get_secret_value() == ""):
+            values[key] = None
+
     # Override bot-specific fields (always set from YAML)
     # SecretStr needs explicit re-wrapping since model_dump() unwraps it
     values["telegram_bot_token"] = bot_config.token
@@ -215,7 +267,9 @@ def create_bot_settings(
     if bot_config.approved_directory is not None:
         values["approved_directory"] = bot_config.approved_directory
 
-    return Settings(**values)  # type: ignore[arg-type]
+    # Use model_validate to construct Settings from our values dict
+    # without pydantic-settings reading from env vars/.env file
+    return Settings.model_validate(values)
 
 
 def load_all_bot_configs(
