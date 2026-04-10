@@ -310,6 +310,28 @@ class DatabaseManager:
                     ON project_threads(project_slug);
                 """,
             ),
+            (
+                5,
+                """
+                -- Multi-tenant isolation: add bot_id to all relevant tables
+                ALTER TABLE users ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+                ALTER TABLE sessions ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+                ALTER TABLE messages ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+                ALTER TABLE tool_usage ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+                ALTER TABLE audit_log ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+                ALTER TABLE cost_tracking ADD COLUMN bot_id TEXT NOT NULL DEFAULT 'default';
+
+                -- Replace old single-column indexes with composite (bot_id, ...) indexes
+                DROP INDEX IF EXISTS idx_sessions_user_id;
+                CREATE INDEX idx_sessions_bot_user ON sessions(bot_id, user_id);
+                DROP INDEX IF EXISTS idx_messages_session_id;
+                CREATE INDEX idx_messages_bot_session ON messages(bot_id, session_id);
+                DROP INDEX IF EXISTS idx_audit_log_user_id;
+                CREATE INDEX idx_audit_log_bot_user ON audit_log(bot_id, user_id);
+                DROP INDEX IF EXISTS idx_cost_tracking_user_date;
+                CREATE INDEX idx_cost_tracking_bot_user_date ON cost_tracking(bot_id, user_id, date);
+                """,
+            ),
         ]
 
     async def _init_pool(self):

@@ -31,6 +31,7 @@ class UserModel:
     """User data model."""
 
     user_id: int
+    bot_id: str = "default"
     telegram_username: Optional[str] = None
     first_seen: Optional[datetime] = None
     last_active: Optional[datetime] = None
@@ -69,6 +70,7 @@ class SessionModel:
     project_path: str
     created_at: datetime
     last_used: datetime
+    bot_id: str = "default"
     total_cost: float = 0.0
     total_turns: int = 0
     message_count: int = 0
@@ -146,6 +148,7 @@ class MessageModel:
     user_id: int
     timestamp: datetime
     prompt: str
+    bot_id: str = "default"
     message_id: Optional[int] = None
     response: Optional[str] = None
     cost: float = 0.0
@@ -178,6 +181,7 @@ class ToolUsageModel:
     session_id: str
     tool_name: str
     timestamp: datetime
+    bot_id: str = "default"
     id: Optional[int] = None
     message_id: Optional[int] = None
     tool_input: Optional[Dict[str, Any]] = None
@@ -220,6 +224,7 @@ class AuditLogModel:
     user_id: int
     event_type: str
     timestamp: datetime
+    bot_id: str = "default"
     id: Optional[int] = None
     event_data: Optional[Dict[str, Any]] = None
     success: bool = True
@@ -260,6 +265,7 @@ class CostTrackingModel:
 
     user_id: int
     date: str  # ISO date format (YYYY-MM-DD)
+    bot_id: str = "default"
     daily_cost: float = 0.0
     request_count: int = 0
     id: Optional[int] = None
