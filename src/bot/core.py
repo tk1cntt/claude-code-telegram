@@ -105,6 +105,51 @@ class ClaudeCodeBot:
         self.app.add_error_handler(self._error_handler)
 
         logger.info("Bot initialization complete")
+        self._log_bot_info()
+
+    def _log_bot_info(self) -> None:
+        """Log detailed bot configuration info after initialization.
+
+        Distinguishes between polling mode and webhook mode to log
+        the relevant connection details for each.
+        """
+        bot_id = self.deps.get("bot_id", "default")
+        token_prefix = self.settings.telegram_token_str[:8]
+        common_info = {
+            "bot_id": bot_id,
+            "username": self.settings.telegram_bot_username,
+            "token_prefix": f"{token_prefix}...",
+            "approved_directory": str(self.settings.approved_directory),
+            "agentic_mode": self.settings.agentic_mode,
+            "verbose_level": self.settings.verbose_level,
+            "allowed_users_count": len(self.settings.allowed_users) if self.settings.allowed_users else 0,
+        }
+
+        if self.settings.webhook_url:
+            # Webhook mode — log webhook-specific details
+            logger.info(
+                "Bot configuration (webhook mode)",
+                **common_info,
+                mode="webhook",
+                webhook_url=self.settings.webhook_url,
+                webhook_port=self.settings.webhook_port,
+                webhook_path=self.settings.webhook_path,
+            )
+        else:
+            # Polling mode — log polling-specific details
+            import os
+
+            proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY")
+            logger.info(
+                "Bot configuration (polling mode)",
+                **common_info,
+                mode="polling",
+                proxy=proxy_url or None,
+                connect_timeout=30,
+                read_timeout=30,
+                write_timeout=30,
+                pool_timeout=30,
+            )
 
     async def _set_bot_commands(self) -> None:
         """Set bot command menu via orchestrator."""
