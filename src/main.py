@@ -538,20 +538,6 @@ async def _run_multi_bot_application(app: Dict[str, Any]) -> None:
         # Start event bus first
         await event_bus.start()
 
-        # Notification service (uses first bot's Telegram Bot instance)
-        first_bot = bot_manager.get_bot(bot_manager.get_bot_ids()[0])
-        if first_bot is not None:
-            await first_bot.initialize()
-            telegram_bot = first_bot.app.bot
-
-            notification_service = NotificationService(
-                event_bus=event_bus,
-                bot=telegram_bot,
-                default_chat_ids=config.notification_chat_ids or [],
-            )
-            notification_service.register()
-            await notification_service.start()
-
         # Start all bots via BotManager
         start_results = await bot_manager.start_all_bots(
             shared_bus=event_bus,
@@ -566,6 +552,20 @@ async def _run_multi_bot_application(app: Dict[str, Any]) -> None:
             success=success_count,
             failed=len(start_results) - success_count,
         )
+
+        # Notification service (uses first bot's Telegram Bot instance)
+        bot_ids = bot_manager.get_bot_ids()
+        if bot_ids:
+            first_bot = bot_manager.get_bot(bot_ids[0])
+            if first_bot is not None and first_bot.app is not None:
+                telegram_bot = first_bot.app.bot
+                notification_service = NotificationService(
+                    event_bus=event_bus,
+                    bot=telegram_bot,
+                    default_chat_ids=config.notification_chat_ids or [],
+                )
+                notification_service.register()
+                await notification_service.start()
 
         # Collect concurrent tasks: all running bot tasks + api_server + scheduler + shutdown_event
         tasks = []
