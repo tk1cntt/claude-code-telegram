@@ -42,12 +42,14 @@ class EventSecurityMiddleware:
             return
 
         # Validate the working directory
+        bot_id = getattr(event, "bot_id", "default")
         is_valid, _, error = self.security.validate_path(str(event.working_directory))
         if not is_valid:
             logger.warning(
                 "Event rejected: invalid working directory",
                 event_id=event.id,
                 user_id=event.user_id,
+                bot_id=bot_id,
                 error=error,
             )
             raise ValueError(f"Event security validation failed: {error}")

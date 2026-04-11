@@ -49,11 +49,13 @@ class AgentHandler:
         if not isinstance(event, WebhookEvent):
             return
 
+        bot_id = getattr(event, "bot_id", "default")
         logger.info(
             "Processing webhook event through agent",
             provider=event.provider,
             event_type=event.event_type_name,
             delivery_id=event.delivery_id,
+            bot_id=bot_id,
         )
 
         prompt = self._build_webhook_prompt(event)
@@ -89,10 +91,12 @@ class AgentHandler:
         if not isinstance(event, ScheduledEvent):
             return
 
+        bot_id = getattr(event, "bot_id", "default")
         logger.info(
             "Processing scheduled event through agent",
             job_id=event.job_id,
             job_name=event.job_name,
+            bot_id=bot_id,
         )
 
         task = asyncio.create_task(

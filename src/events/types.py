@@ -16,6 +16,7 @@ class UserMessageEvent(Event):
     text: str = ""
     working_directory: Path = field(default_factory=lambda: Path("."))
     source: str = "telegram"
+    bot_id: str = "default"
 
 
 @dataclass
@@ -27,6 +28,7 @@ class WebhookEvent(Event):
     payload: Dict[str, Any] = field(default_factory=dict)
     delivery_id: str = ""
     source: str = "webhook"
+    bot_id: str = "default"
 
 
 @dataclass
@@ -40,6 +42,7 @@ class ScheduledEvent(Event):
     target_chat_ids: List[int] = field(default_factory=list)
     skill_name: Optional[str] = None
     source: str = "scheduler"
+    bot_id: str = "default"
 
 
 @dataclass
@@ -52,3 +55,4 @@ class AgentResponseEvent(Event):
     reply_to_message_id: Optional[int] = None
     source: str = "agent"
     originating_event_id: Optional[str] = None
+    bot_id: str = "default"

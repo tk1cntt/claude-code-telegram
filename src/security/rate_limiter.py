@@ -20,6 +20,15 @@ from ..config.settings import Settings
 logger = structlog.get_logger()
 
 
+def _bucket_key(user_id: int, bot_id: str = "default") -> str:
+    """Generate a rate limit bucket key scoped to (bot_id, user_id).
+
+    Prevents user on bot A from consuming the rate limit of the same
+    user on bot B.
+    """
+    return f"{bot_id}:{user_id}"
+
+
 @dataclass
 class RateLimitBucket:
     """Token bucket for rate limiting."""
@@ -74,10 +83,10 @@ class RateLimiter:
 
     def __init__(self, config: Settings):
         self.config = config
-        self.request_buckets: Dict[int, RateLimitBucket] = {}
-        self.cost_tracker: Dict[int, float] = defaultdict(float)
-        self.cost_reset_time: Dict[int, datetime] = {}
-        self.locks: Dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.request_buckets: Dict[str, RateLimitBucket] = {}
+        self.cost_tracker: Dict[str, float] = defaultdict(float)
+        self.cost_reset_time: Dict[str, datetime] = {}
+        self.locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
         # Calculate refill rate from config
         self.refill_rate = (
@@ -94,49 +103,52 @@ class RateLimiter:
         )
 
     async def check_rate_limit(
-        self, user_id: int, cost: float = 1.0, tokens: int = 1
+        self, user_id: int, cost: float = 1.0, tokens: int = 1, bot_id: str = "default"
     ) -> Tuple[bool, Optional[str]]:
         """Check if request is allowed under rate limits."""
-        async with self.locks[user_id]:
+        key = _bucket_key(user_id, bot_id)
+        async with self.locks[key]:
             # Check request rate limit
-            rate_allowed, rate_message = self._check_request_rate(user_id, tokens)
+            rate_allowed, rate_message = self._check_request_rate(key, tokens)
             if not rate_allowed:
                 logger.warning(
                     "Request rate limit exceeded",
                     user_id=user_id,
+                    bot_id=bot_id,
                     tokens_requested=tokens,
                 )
                 return False, rate_message
 
             # Check cost limit
-            cost_allowed, cost_message = self._check_cost_limit(user_id, cost)
+            cost_allowed, cost_message = self._check_cost_limit(key, cost)
             if not cost_allowed:
                 logger.warning(
                     "Cost limit exceeded",
                     user_id=user_id,
+                    bot_id=bot_id,
                     cost_requested=cost,
-                    current_usage=self.cost_tracker[user_id],
+                    current_usage=self.cost_tracker[key],
                 )
                 return False, cost_message
 
             # If both checks pass, consume resources
-            self._consume_request_tokens(user_id, tokens)
-            self._track_cost(user_id, cost)
+            self._consume_request_tokens(key, tokens)
+            self._track_cost(key, cost)
 
             logger.debug(
-                "Rate limit check passed", user_id=user_id, cost=cost, tokens=tokens
+                "Rate limit check passed", user_id=user_id, bot_id=bot_id, cost=cost, tokens=tokens
             )
             return True, None
 
     def _check_request_rate(
-        self, user_id: int, tokens: int
+        self, key: str, tokens: int
     ) -> Tuple[bool, Optional[str]]:
         """Check request rate limit."""
         # Skip rate check when disabled (0 means unlimited)
         if self.config.rate_limit_requests <= 0:
             return True, None
 
-        bucket = self._get_or_create_bucket(user_id)
+        bucket = self._get_or_create_bucket(key)
 
         if bucket.consume(tokens):
             return True, None
@@ -152,17 +164,17 @@ class RateLimiter:
         return False, message
 
     def _check_cost_limit(
-        self, user_id: int, cost: float
+        self, key: str, cost: float
     ) -> Tuple[bool, Optional[str]]:
         """Check cost-based limit."""
         # Reset cost tracker if enough time has passed
-        self._maybe_reset_cost_tracker(user_id)
+        self._maybe_reset_cost_tracker(key)
 
         # Skip cost check when budget is disabled (0 or negative means unlimited)
         if self.config.claude_max_cost_per_user <= 0:
             return True, None
 
-        current_cost = self.cost_tracker[user_id]
+        current_cost = self.cost_tracker[key]
         if current_cost + cost > self.config.claude_max_cost_per_user:
             remaining = max(0, self.config.claude_max_cost_per_user - current_cost)
             message = (
@@ -174,81 +186,83 @@ class RateLimiter:
 
         return True, None
 
-    def _consume_request_tokens(self, user_id: int, tokens: int) -> None:
+    def _consume_request_tokens(self, key: str, tokens: int) -> None:
         """Consume tokens from request bucket."""
-        bucket = self._get_or_create_bucket(user_id)
+        bucket = self._get_or_create_bucket(key)
         bucket.consume(tokens)
 
-    def _track_cost(self, user_id: int, cost: float) -> None:
+    def _track_cost(self, key: str, cost: float) -> None:
         """Track cost usage for user."""
-        self.cost_tracker[user_id] += cost
+        self.cost_tracker[key] += cost
 
         logger.debug(
             "Cost tracked",
-            user_id=user_id,
+            key=key,
             cost=cost,
-            total_usage=self.cost_tracker[user_id],
+            total_usage=self.cost_tracker[key],
         )
 
-    def _get_or_create_bucket(self, user_id: int) -> RateLimitBucket:
-        """Get or create rate limit bucket for user."""
-        if user_id not in self.request_buckets:
-            self.request_buckets[user_id] = RateLimitBucket(
+    def _get_or_create_bucket(self, key: str) -> RateLimitBucket:
+        """Get or create rate limit bucket for a key."""
+        if key not in self.request_buckets:
+            self.request_buckets[key] = RateLimitBucket(
                 capacity=self.config.rate_limit_burst,
                 tokens=self.config.rate_limit_burst,
                 last_update=datetime.now(UTC),
                 refill_rate=self.refill_rate,
             )
-            logger.debug("Created rate limit bucket", user_id=user_id)
+            logger.debug("Created rate limit bucket", key=key)
 
-        return self.request_buckets[user_id]
+        return self.request_buckets[key]
 
-    def _maybe_reset_cost_tracker(self, user_id: int) -> None:
+    def _maybe_reset_cost_tracker(self, key: str) -> None:
         """Reset cost tracker if reset period has passed."""
         now = datetime.now(UTC)
-        last_reset = self.cost_reset_time.get(user_id, now - timedelta(days=1))
+        last_reset = self.cost_reset_time.get(key, now - timedelta(days=1))
 
         # Reset daily (configurable)
         reset_interval = timedelta(hours=24)
         if now - last_reset >= reset_interval:
-            old_cost = self.cost_tracker[user_id]
-            self.cost_tracker[user_id] = 0
-            self.cost_reset_time[user_id] = now
+            old_cost = self.cost_tracker[key]
+            self.cost_tracker[key] = 0
+            self.cost_reset_time[key] = now
 
             if old_cost > 0:
                 logger.info(
                     "Cost tracker reset",
-                    user_id=user_id,
+                    key=key,
                     old_cost=old_cost,
                     reset_time=now.isoformat(),
                 )
 
-    async def reset_user_limits(self, user_id: int) -> None:
+    async def reset_user_limits(self, user_id: int, bot_id: str = "default") -> None:
         """Reset all limits for a user (admin function)."""
-        async with self.locks[user_id]:
+        key = _bucket_key(user_id, bot_id)
+        async with self.locks[key]:
             # Reset cost tracking
-            old_cost = self.cost_tracker[user_id]
-            self.cost_tracker[user_id] = 0
-            self.cost_reset_time[user_id] = datetime.now(UTC)
+            old_cost = self.cost_tracker[key]
+            self.cost_tracker[key] = 0
+            self.cost_reset_time[key] = datetime.now(UTC)
 
             # Reset request bucket
-            if user_id in self.request_buckets:
-                self.request_buckets[user_id].tokens = self.request_buckets[
-                    user_id
+            if key in self.request_buckets:
+                self.request_buckets[key].tokens = self.request_buckets[
+                    key
                 ].capacity
-                self.request_buckets[user_id].last_update = datetime.now(UTC)
+                self.request_buckets[key].last_update = datetime.now(UTC)
 
-            logger.info("User limits reset", user_id=user_id, old_cost=old_cost)
+            logger.info("User limits reset", user_id=user_id, bot_id=bot_id, old_cost=old_cost)
 
-    def get_user_status(self, user_id: int) -> Dict[str, Any]:
+    def get_user_status(self, user_id: int, bot_id: str = "default") -> Dict[str, Any]:
         """Get current rate limit status for user."""
+        key = _bucket_key(user_id, bot_id)
         # Get request bucket status
-        bucket = self._get_or_create_bucket(user_id)
+        bucket = self._get_or_create_bucket(key)
         bucket_status = bucket.get_status()
 
         # Get cost status
-        self._maybe_reset_cost_tracker(user_id)
-        current_cost = self.cost_tracker[user_id]
+        self._maybe_reset_cost_tracker(key)
+        current_cost = self.cost_tracker[key]
         limit = self.config.claude_max_cost_per_user
         cost_remaining = max(0, limit - current_cost) if limit > 0 else float("inf")
         utilization = (current_cost / limit) if limit > 0 else 0.0
@@ -262,7 +276,7 @@ class RateLimiter:
                 "utilization": utilization,
             },
             "last_reset": self.cost_reset_time.get(
-                user_id, datetime.now(UTC)
+                key, datetime.now(UTC)
             ).isoformat(),
         }
 

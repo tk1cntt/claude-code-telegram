@@ -41,9 +41,12 @@ async def rate_limit_middleware(
     # Estimate cost based on message content and type
     estimated_cost = estimate_message_cost(event)
 
+    # Extract bot_id from context for per-bot rate isolation
+    bot_id = data.get("bot_id", "default")
+
     # Check rate limits
     allowed, message = await rate_limiter.check_rate_limit(
-        user_id=user_id, cost=estimated_cost, tokens=1  # One token per message
+        user_id=user_id, cost=estimated_cost, tokens=1, bot_id=bot_id
     )
 
     if not allowed:

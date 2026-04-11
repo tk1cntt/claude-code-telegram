@@ -67,11 +67,13 @@ class EventBus:
 
     async def publish(self, event: Event) -> None:
         """Publish an event to be processed by matching handlers."""
+        bot_id = getattr(event, "bot_id", "default")
         logger.info(
             "Event published",
             event_type=event.event_type,
             event_id=event.id,
             source=event.source,
+            bot_id=bot_id,
         )
         await self._queue.put(event)
 

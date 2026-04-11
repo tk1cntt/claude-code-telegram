@@ -118,15 +118,17 @@ class TestRateLimiter:
         assert message is None
 
         # Should have created bucket and tracked cost
-        assert user_id in rate_limiter.request_buckets
-        assert rate_limiter.cost_tracker[user_id] == 0.5
+        key = f"default:{user_id}"
+        assert key in rate_limiter.request_buckets
+        assert rate_limiter.cost_tracker[key] == 0.5
 
     async def test_request_rate_limit_exceeded(self, rate_limiter):
         """Test request rate limit exceeded."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Consume all tokens
-        bucket = rate_limiter._get_or_create_bucket(user_id)
+        bucket = rate_limiter._get_or_create_bucket(key)
         bucket.tokens = 0
 
         # Should be rate limited
@@ -138,10 +140,11 @@ class TestRateLimiter:
     async def test_cost_limit_exceeded(self, rate_limiter):
         """Test cost limit exceeded."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Set cost near limit and set reset time to prevent auto-reset
-        rate_limiter.cost_tracker[user_id] = 4.8
-        rate_limiter.cost_reset_time[user_id] = datetime.now(UTC)  # Prevent reset
+        rate_limiter.cost_tracker[key] = 4.8
+        rate_limiter.cost_reset_time[key] = datetime.now(UTC)  # Prevent reset
 
         # Request that would exceed limit
         allowed, message = await rate_limiter.check_rate_limit(user_id, cost=0.5)
@@ -158,45 +161,48 @@ class TestRateLimiter:
         await rate_limiter.check_rate_limit(user_id, cost=1.5)
         await rate_limiter.check_rate_limit(user_id, cost=0.5)
 
-        assert rate_limiter.cost_tracker[user_id] == 3.0
+        key = f"default:{user_id}"
+        assert rate_limiter.cost_tracker[key] == 3.0
 
     async def test_user_limit_reset(self, rate_limiter):
         """Test resetting user limits."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Set up some usage
         await rate_limiter.check_rate_limit(user_id, cost=2.0, tokens=5)
 
         # Verify usage
-        assert rate_limiter.cost_tracker[user_id] == 2.0
-        bucket = rate_limiter.request_buckets[user_id]
+        assert rate_limiter.cost_tracker[key] == 2.0
+        bucket = rate_limiter.request_buckets[key]
         assert bucket.tokens < bucket.capacity
 
         # Reset limits
         await rate_limiter.reset_user_limits(user_id)
 
         # Verify reset
-        assert rate_limiter.cost_tracker[user_id] == 0
+        assert rate_limiter.cost_tracker[key] == 0
         assert (
-            rate_limiter.request_buckets[user_id].tokens
-            == rate_limiter.request_buckets[user_id].capacity
+            rate_limiter.request_buckets[key].tokens
+            == rate_limiter.request_buckets[key].capacity
         )
 
     async def test_cost_tracker_auto_reset(self, rate_limiter):
         """Test automatic cost tracker reset after time period."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Set old reset time
         old_time = datetime.now(UTC) - timedelta(days=2)
-        rate_limiter.cost_reset_time[user_id] = old_time
-        rate_limiter.cost_tracker[user_id] = 3.0
+        rate_limiter.cost_reset_time[key] = old_time
+        rate_limiter.cost_tracker[key] = 3.0
 
         # Trigger reset check
-        rate_limiter._maybe_reset_cost_tracker(user_id)
+        rate_limiter._maybe_reset_cost_tracker(key)
 
         # Should have reset
-        assert rate_limiter.cost_tracker[user_id] == 0
-        assert rate_limiter.cost_reset_time[user_id] > old_time
+        assert rate_limiter.cost_tracker[key] == 0
+        assert rate_limiter.cost_reset_time[key] > old_time
 
     async def test_user_status_reporting(self, rate_limiter):
         """Test user status reporting."""
@@ -232,18 +238,19 @@ class TestRateLimiter:
     async def test_cleanup_inactive_users(self, rate_limiter):
         """Test cleanup of inactive users."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Create old bucket
-        bucket = rate_limiter._get_or_create_bucket(user_id)
+        bucket = rate_limiter._get_or_create_bucket(key)
         bucket.last_update = datetime.now(UTC) - timedelta(hours=25)
-        rate_limiter.cost_tracker[user_id] = 1.0
+        rate_limiter.cost_tracker[key] = 1.0
 
         # Cleanup
         cleaned = await rate_limiter.cleanup_inactive_users(timedelta(hours=24))
 
         assert cleaned == 1
-        assert user_id not in rate_limiter.request_buckets
-        assert user_id not in rate_limiter.cost_tracker
+        assert key not in rate_limiter.request_buckets
+        assert key not in rate_limiter.cost_tracker
 
     async def test_concurrent_access(self, rate_limiter):
         """Test concurrent access to rate limiter."""
@@ -263,36 +270,41 @@ class TestRateLimiter:
 
         # Cost should be properly tracked
         expected_cost = 10 * 0.1
-        assert abs(rate_limiter.cost_tracker[user_id] - expected_cost) < 0.01
+        key = f"default:{user_id}"
+        assert abs(rate_limiter.cost_tracker[key] - expected_cost) < 0.01
 
     async def test_bucket_creation_per_user(self, rate_limiter):
         """Test that buckets are created per user."""
         user1, user2 = 123, 456
+        key1 = f"default:{user1}"
+        key2 = f"default:{user2}"
 
         # Make requests for different users
         await rate_limiter.check_rate_limit(user1, cost=1.0)
         await rate_limiter.check_rate_limit(user2, cost=2.0)
 
         # Should have separate buckets and cost tracking
-        assert user1 in rate_limiter.request_buckets
-        assert user2 in rate_limiter.request_buckets
-        assert rate_limiter.cost_tracker[user1] == 1.0
-        assert rate_limiter.cost_tracker[user2] == 2.0
+        assert key1 in rate_limiter.request_buckets
+        assert key2 in rate_limiter.request_buckets
+        assert rate_limiter.cost_tracker[key1] == 1.0
+        assert rate_limiter.cost_tracker[key2] == 2.0
 
     async def test_edge_case_zero_cost(self, rate_limiter):
         """Test handling of zero cost requests."""
         user_id = 123
+        key = f"default:{user_id}"
 
         allowed, message = await rate_limiter.check_rate_limit(user_id, cost=0.0)
         assert allowed is True
-        assert rate_limiter.cost_tracker[user_id] == 0.0
+        assert rate_limiter.cost_tracker[key] == 0.0
 
     async def test_edge_case_large_token_request(self, rate_limiter):
         """Test handling of large token requests."""
         user_id = 123
+        key = f"default:{user_id}"
 
         # Request more tokens than bucket capacity
-        bucket = rate_limiter._get_or_create_bucket(user_id)
+        bucket = rate_limiter._get_or_create_bucket(key)
         large_request = bucket.capacity + 10
 
         allowed, message = await rate_limiter.check_rate_limit(
