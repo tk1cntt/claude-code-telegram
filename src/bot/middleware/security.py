@@ -45,11 +45,13 @@ async def security_middleware(
     settings = data.get("settings")
     agentic_mode = getattr(settings, "agentic_mode", False) if settings else False
 
+    bot_id = data.get("bot_id", "default")
+
     # Validate text content if present (classic mode only)
     message = event.effective_message
     if message and message.text and not agentic_mode:
         is_safe, violation_type = await validate_message_content(
-            message.text, security_validator, user_id, audit_logger
+            message.text, security_validator, user_id, audit_logger, bot_id
         )
         if not is_safe:
             await message.reply_text(
@@ -64,7 +66,7 @@ async def security_middleware(
     # Validate file uploads if present
     if message and message.document:
         is_safe, error_message = await validate_file_upload(
-            message.document, security_validator, user_id, audit_logger
+            message.document, security_validator, user_id, audit_logger, bot_id
         )
         if not is_safe:
             await message.reply_text(
@@ -89,7 +91,7 @@ async def security_middleware(
 
 
 async def validate_message_content(
-    text: str, security_validator: Any, user_id: int, audit_logger: Any
+    text: str, security_validator: Any, user_id: int, audit_logger: Any, bot_id: str = "default"
 ) -> tuple[bool, str]:
     """Validate message text content for security threats."""
 
@@ -120,6 +122,7 @@ async def validate_message_content(
                     details=f"Dangerous pattern detected: {pattern}",
                     severity="high",
                     attempted_action="message_send",
+                    bot_id=bot_id,
                 )
 
             logger.warning(
@@ -150,6 +153,7 @@ async def validate_message_content(
                     details=f"Path traversal pattern detected: {pattern}",
                     severity="high",
                     attempted_action="message_send",
+                    bot_id=bot_id,
                 )
 
             logger.warning(
@@ -180,6 +184,7 @@ async def validate_message_content(
                     details=f"Suspicious URL pattern detected: {pattern}",
                     severity="medium",
                     attempted_action="message_send",
+                    bot_id=bot_id,
                 )
 
             logger.warning("Suspicious URL detected", user_id=user_id, pattern=pattern)
@@ -195,6 +200,7 @@ async def validate_message_content(
                 details="More than 50% of content was dangerous",
                 severity="medium",
                 attempted_action="message_send",
+                bot_id=bot_id,
             )
 
         logger.warning(
@@ -209,7 +215,7 @@ async def validate_message_content(
 
 
 async def validate_file_upload(
-    document: Any, security_validator: Any, user_id: int, audit_logger: Any
+    document: Any, security_validator: Any, user_id: int, audit_logger: Any, bot_id: str = "default"
 ) -> tuple[bool, str]:
     """Validate file uploads for security."""
 
@@ -227,6 +233,7 @@ async def validate_file_upload(
                 details=f"Filename validation failed: {error_message}",
                 severity="medium",
                 attempted_action="file_upload",
+                bot_id=bot_id,
             )
 
         logger.warning(
@@ -247,6 +254,7 @@ async def validate_file_upload(
                 details=f"File size {file_size} exceeds limit {max_file_size}",
                 severity="low",
                 attempted_action="file_upload",
+                bot_id=bot_id,
             )
 
         return False, f"File too large. Maximum size: {max_file_size // (1024*1024)}MB"
@@ -270,6 +278,7 @@ async def validate_file_upload(
                 details=f"Dangerous MIME type: {mime_type}",
                 severity="high",
                 attempted_action="file_upload",
+                bot_id=bot_id,
             )
 
         logger.warning(
@@ -288,6 +297,7 @@ async def validate_file_upload(
             action="upload_validated",
             success=True,
             file_size=file_size,
+            bot_id=bot_id,
         )
 
     logger.info(
@@ -380,6 +390,7 @@ async def threat_detection_middleware(
                     details=f"Multiple reconnaissance patterns detected: {user_data['recon_attempts']}",
                     severity="high",
                     attempted_action="reconnaissance",
+                    bot_id=data.get("bot_id", "default"),
                 )
 
             logger.warning(

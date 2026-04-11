@@ -326,6 +326,7 @@ class MessageOrchestrator:
             ("help", command.help_command),
             ("new", self.agentic_new),
             ("status", self.agentic_status),
+            ("list_bots", self.agentic_list_bots),
             ("verbose", self.agentic_verbose),
             ("skills", self.agentic_skills),
             ("repo", self.agentic_repo),
@@ -434,6 +435,7 @@ class MessageOrchestrator:
             ("pwd", command.print_working_directory),
             ("projects", command.show_projects),
             ("status", command.session_status),
+            ("list_bots", command.list_bots_command),
             ("export", command.export_session),
             ("actions", command.quick_actions),
             ("git", command.git_command),
@@ -482,6 +484,7 @@ class MessageOrchestrator:
                 BotCommand("help", "Show available commands"),
                 BotCommand("new", "Start a fresh session"),
                 BotCommand("status", "Show session status"),
+                BotCommand("list_bots", "List all bots and their status"),
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
                 BotCommand("repo", "List repos / switch workspace"),
                 BotCommand("cd", "Change directory"),
@@ -595,12 +598,11 @@ class MessageOrchestrator:
     async def agentic_status(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
-        """Compact one-line status, no buttons."""
+        """Compact status with multi-bot awareness."""
         current_dir = context.user_data.get(
             "current_directory", self.settings.approved_directory
         )
         dir_display = str(current_dir)
-
         session_id = context.user_data.get("claude_session_id")
         session_status = "active" if session_id else "none"
 
@@ -609,16 +611,91 @@ class MessageOrchestrator:
         rate_limiter = context.bot_data.get("rate_limiter")
         if rate_limiter:
             try:
-                user_status = rate_limiter.get_user_status(update.effective_user.id)
+                user_status = rate_limiter.get_user_status(
+                    update.effective_user.id,
+                    bot_id=context.bot_data.get("bot_id", "default"),
+                )
                 cost_usage = user_status.get("cost_usage", {})
                 current_cost = cost_usage.get("current", 0.0)
                 cost_str = f" · Cost: ${current_cost:.2f}"
             except Exception:
                 pass
 
+        # Multi-bot status
+        bot_manager = context.bot_data.get("bot_manager")
+        bot_info = ""
+        if bot_manager and bot_manager.is_multi_bot:
+            current_bot_id = context.bot_data.get("bot_id", "default")
+            health = bot_manager.get_bot(current_bot_id)
+            health_status = "running" if health else "unknown"
+            summary = bot_manager.get_health_summary()
+            bot_info = f"\n🤖 Current bot: <code>{escape_html(current_bot_id)}</code> ({health_status})\n\n{escape_html(summary)}"
+
+            # Per-bot session counts
+            storage = context.bot_data.get("storage")
+            if storage:
+                try:
+                    session_counts = await storage.get_session_count_per_bot()
+                    if session_counts:
+                        bot_info += "\n\n📊 Sessions per bot:"
+                        for bid, count in session_counts.items():
+                            marker = " ←" if bid == current_bot_id else ""
+                            bot_info += f"\n  <code>{escape_html(bid)}</code>: {count}{marker}"
+                except Exception:
+                    pass
+        else:
+            # Single-bot: append session count if available
+            storage = context.bot_data.get("storage")
+            if storage:
+                try:
+                    session_count = await storage.get_session_count()
+                    bot_info = f"\n📊 Sessions: {session_count}"
+                except Exception:
+                    pass
+
         await update.message.reply_text(
-            f"📂 {dir_display} · Session: {session_status}{cost_str}"
+            f"📂 {dir_display} · Session: {session_status}{cost_str}{bot_info}"
         )
+
+    async def agentic_list_bots(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """List all bots and their health status."""
+        user_id = update.effective_user.id
+        chat_id = update.effective_chat.id if update.effective_chat else 0
+        bot_id = context.bot_data.get("bot_id", "default")
+
+        bot_manager = context.bot_data.get("bot_manager")
+        if not bot_manager:
+            await update.message.reply_text(
+                "Single-bot mode — only one bot configured."
+            )
+            audit_logger = context.bot_data.get("audit_logger")
+            if audit_logger:
+                await audit_logger.log_command(
+                    user_id=user_id,
+                    command="list_bots",
+                    args=[],
+                    success=True,
+                    bot_id=bot_id,
+                )
+            return
+
+        summary = bot_manager.get_health_summary()
+        await update.message.reply_text(
+            f"<b>Bot Status</b>\n\n{escape_html(summary)}",
+            parse_mode="HTML",
+        )
+
+        audit_logger = context.bot_data.get("audit_logger")
+        if audit_logger:
+            await audit_logger.log_command(
+                user_id=user_id,
+                command="list_bots",
+                args=[],
+                success=True,
+                bot_id=bot_id,
+            )
 
     async def agentic_skills(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -1280,6 +1357,7 @@ class MessageOrchestrator:
                 command="text_message",
                 args=[message_text[:100]],
                 success=success,
+                bot_id=context.bot_data.get("bot_id", "default"),
             )
 
     async def agentic_document(
@@ -2099,4 +2177,5 @@ class MessageOrchestrator:
                 command="cd",
                 args=[project_name],
                 success=True,
+                bot_id=context.bot_data.get("bot_id", "default"),
             )

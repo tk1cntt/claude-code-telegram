@@ -65,6 +65,7 @@ async def rate_limit_middleware(
                 limit_type="combined",
                 current_usage=0,  # Would need to extract from rate_limiter
                 limit_value=0,  # Would need to extract from rate_limiter
+                bot_id=bot_id,
             )
 
         # Send user-friendly rate limit message

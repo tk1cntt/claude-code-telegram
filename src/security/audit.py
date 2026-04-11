@@ -31,6 +31,7 @@ class AuditEvent:
     ip_address: Optional[str] = None
     session_id: Optional[str] = None
     risk_level: str = "low"  # low, medium, high, critical
+    bot_id: str = "default"
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for storage/logging."""
@@ -144,6 +145,7 @@ class AuditLogger:
         method: str,
         reason: Optional[str] = None,
         ip_address: Optional[str] = None,
+        bot_id: str = "default",
     ) -> None:
         """Log authentication attempt."""
         risk_level = "medium" if not success else "low"
@@ -156,6 +158,7 @@ class AuditLogger:
             details={"method": method, "reason": reason},
             ip_address=ip_address,
             risk_level=risk_level,
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)
@@ -174,6 +177,7 @@ class AuditLogger:
         action: str,
         success: bool = True,
         details: Optional[Dict[str, Any]] = None,
+        bot_id: str = "default",
     ) -> None:
         """Log session-related events."""
         event = AuditEvent(
@@ -183,6 +187,7 @@ class AuditLogger:
             success=success,
             details={"action": action, **(details or {})},
             risk_level="low",
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)
@@ -196,6 +201,7 @@ class AuditLogger:
         working_directory: Optional[str] = None,
         execution_time: Optional[float] = None,
         exit_code: Optional[int] = None,
+        bot_id: str = "default",
     ) -> None:
         """Log command execution."""
         # Determine risk level based on command
@@ -214,6 +220,7 @@ class AuditLogger:
                 "exit_code": exit_code,
             },
             risk_level=risk_level,
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)
@@ -233,6 +240,7 @@ class AuditLogger:
         action: str,  # read, write, delete, create
         success: bool,
         file_size: Optional[int] = None,
+        bot_id: str = "default",
     ) -> None:
         """Log file access."""
         # Assess risk based on file path and action
@@ -245,6 +253,7 @@ class AuditLogger:
             success=success,
             details={"file_path": file_path, "action": action, "file_size": file_size},
             risk_level=risk_level,
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)
@@ -256,6 +265,7 @@ class AuditLogger:
         details: str,
         severity: str = "medium",
         attempted_action: Optional[str] = None,
+        bot_id: str = "default",
     ) -> None:
         """Log security violation."""
         # Map severity to risk level
@@ -274,6 +284,7 @@ class AuditLogger:
                 "attempted_action": attempted_action,
             },
             risk_level=risk_level,
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)
@@ -292,6 +303,7 @@ class AuditLogger:
         limit_type: str,  # request, cost
         current_usage: float,
         limit_value: float,
+        bot_id: str = "default",
     ) -> None:
         """Log rate limit exceeded."""
         event = AuditEvent(
@@ -306,6 +318,7 @@ class AuditLogger:
                 "utilization": current_usage / limit_value if limit_value > 0 else 0,
             },
             risk_level="low",
+            bot_id=bot_id,
         )
 
         await self.storage.store_event(event)

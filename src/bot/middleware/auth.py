@@ -77,6 +77,7 @@ async def auth_middleware(handler: Callable, event: Any, data: Dict[str, Any]) -
             success=authentication_successful,
             method="automatic",
             reason="message_received",
+            bot_id=data.get("bot_id", "default"),
         )
 
     if authentication_successful:

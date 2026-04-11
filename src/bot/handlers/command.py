@@ -1299,3 +1299,29 @@ def _escape_markdown(text: str) -> str:
     Legacy name kept for compatibility with callers; actually escapes HTML.
     """
     return escape_html(text)
+
+
+async def list_bots_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """List all bots and their health status."""
+    user_id = update.effective_user.id
+    bot_id = context.bot_data.get("bot_id", "default")
+
+    bot_manager = context.bot_data.get("bot_manager")
+    if not bot_manager:
+        await update.message.reply_text("Single-bot mode — only one bot configured.")
+    else:
+        summary = bot_manager.get_health_summary()
+        await update.message.reply_text(
+            f"<b>Bot Status</b>\n\n{escape_html(summary)}",
+            parse_mode="HTML",
+        )
+
+    audit_logger = context.bot_data.get("audit_logger")
+    if audit_logger:
+        await audit_logger.log_command(
+            user_id=user_id,
+            command="list_bots",
+            args=[],
+            success=True,
+            bot_id=bot_id,
+        )
