@@ -718,12 +718,18 @@ class ClaudeSDKManager:
                         pass
                     break  # user interrupted — don't retry
                 except asyncio.TimeoutError:
-                    run_task.cancel()
+                    # Timeout fired but CLI may still be running (e.g., proxy timeout
+                    # is shorter than our configured timeout). Wait for CLI to finish
+                    # naturally instead of killing it.
+                    logger.warning(
+                        "Python timeout reached but CLI still running — waiting for completion",
+                        configured_timeout=timeout_val,
+                    )
                     try:
                         await run_task
                     except asyncio.CancelledError:
                         pass
-                    raise  # timeout — don't retry
+                    break  # CLI finished (or was cancelled internally) — collect results
                 except CLIConnectionError as exc:
                     if self._is_retryable_error(exc) and attempt < max_attempts - 1:
                         last_exc = exc
