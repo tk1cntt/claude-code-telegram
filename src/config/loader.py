@@ -290,8 +290,14 @@ def load_all_bot_configs(
     Raises:
         ConfigurationError: If YAML file not found or invalid
     """
-    # Load global settings from .env (same as current load_config)
-    global_settings = load_config(env=env, config_file=config_file)
+    # Temporarily clear MULTI_BOT_CONFIG to prevent infinite recursion
+    # when load_config() checks for multi-bot mode
+    prev_multi = os.environ.pop("MULTI_BOT_CONFIG", None)
+    try:
+        global_settings = load_config(env=env, config_file=config_file)
+    finally:
+        if prev_multi is not None:
+            os.environ["MULTI_BOT_CONFIG"] = prev_multi
 
     # Load multi-bot YAML
     multi_config = load_multi_bot_config(multi_config_path)
