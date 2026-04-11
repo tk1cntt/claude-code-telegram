@@ -218,11 +218,11 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
-- [ ] 10-01 — BotManager core: `BotManager` class, per-bot `ClaudeCodeBot` + `Application` creation, lifecycle management (start/stop/health)
-- [ ] 10-02 — Startup/shutdown sequencing: Ordered init → start → stop, error handling (1 bot fail không crash các bot khác), graceful shutdown
-- [ ] 10-03 — Shared infrastructure: EventBus routing with bot_id, shared ClaudeIntegration factory, global/per-bot rate limiter, shared SecurityValidator
-- [ ] 10-04 — Management commands + audit: `/list_bots` command, bot_id in audit logs, per-bot status in `/status`, health check endpoint
-- [ ] 10-05 — Integration + backward-compat tests: 2 bots running test, independent message handling, single-bot mode regression test
+- [x] 10-01 — BotManager core: `BotManager` class, per-bot `ClaudeCodeBot` + `Application` creation, lifecycle management (start/stop/health)
+- [x] 10-02 — Startup/shutdown sequencing: Ordered init → start → stop, error handling (1 bot fail không crash các bot khác), graceful shutdown
+- [x] 10-03 — Shared infrastructure: EventBus routing with bot_id, shared ClaudeIntegration factory, global/per-bot rate limiter, shared SecurityValidator
+- [x] 10-04 — Management commands + audit: `/list_bots` command, bot_id in audit logs, per-bot status in `/status`, health check endpoint
+- [x] 10-05 — Integration + backward-compat tests: 2 bots running test, independent message handling, single-bot mode regression test
 
 ## Progress
 
@@ -241,7 +241,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 7.2 �
 | 7.2. Group @mention response | 0/2 | Planned | — |
 | 8. Multi-Bot Config Layer | 0/3 | Planned | — |
 | 9. Storage Multi-Tenancy | 0/3 | Planned | — |
-| 10. BotManager + Integration | 0/5 | Planned | — |
+| 10. BotManager + Integration | 5/5 | Complete    | 2026-04-11 |
 
 ## Coverage validation
 
