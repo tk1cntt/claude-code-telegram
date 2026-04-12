@@ -61,17 +61,54 @@ _pending: Dict[Tuple[int, int], PendingQuestion] = {}
 
 
 def register_pending(user_id: int, chat_id: int, pq: PendingQuestion) -> None:
+    print(f"=== register_pending: user={user_id} chat={chat_id} question={pq.question_text[:50]!r} ===")
     _pending[(user_id, chat_id)] = pq
+    print(f"=== register_pending: keys now={list(_pending.keys())} ===")
 
 
 def get_pending(user_id: int, chat_id: int) -> Optional[PendingQuestion]:
+    print(f"=== get_pending: user={user_id} chat={chat_id} ===")
     return _pending.get((user_id, chat_id))
 
 
 def resolve_pending(user_id: int, chat_id: int, answer: str) -> None:
+    print(f"=== resolve_pending ENTERED: user={user_id} chat={chat_id} answer={answer[:50]} ===")
+    logger.info(
+        "resolve_pending ENTERED",
+        user_id=user_id,
+        chat_id=chat_id,
+        answer=answer[:100],
+        pending_count=len(_pending),
+        pending_keys=list(_pending.keys()),
+    )
     pq = _pending.pop((user_id, chat_id), None)
+    print(f"=== resolve_pending: pq={pq is not None}, keys={list(_pending.keys())} ===")
     if pq is not None and not pq.future.done():
+        logger.info(
+            "resolve_pending: setting result",
+            user_id=user_id,
+            chat_id=chat_id,
+            answer=answer[:100],
+            future_done_before=pq.future.done(),
+        )
         pq.future.set_result(answer)
+        logger.info(
+            "resolve_pending: result set OK",
+            user_id=user_id,
+            future_done_after=pq.future.done(),
+        )
+    elif pq is not None:
+        logger.warning(
+            "resolve_pending: future already done",
+            user_id=user_id,
+            chat_id=chat_id,
+        )
+    else:
+        logger.warning(
+            "resolve_pending: no pending question found",
+            user_id=user_id,
+            chat_id=chat_id,
+        )
 
 
 def cancel_pending(user_id: int, chat_id: int) -> None:
@@ -205,8 +242,12 @@ def make_ask_user_hook(
                 return {}
 
             try:
+                print(f"=== HOOK: about to await future, question={q_text!r} ===")
+                print(f"=== HOOK: pending keys={list(_pending.keys())} ===")
                 answer = await future
+                print(f"=== HOOK: future RESOLVED with answer={answer!r} ===")
             except asyncio.CancelledError:
+                print(f"=== HOOK: future CANCELLED ===")
                 return {}
 
             answers[q_text] = answer
@@ -228,66 +269,116 @@ def make_ask_user_hook(
 
 
 async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle inline keyboard callbacks for interactive questions (askq:* pattern)."""
+    """Handle inline keyboard callbacks for interactive questions (askq:* pattern).
+
+    Also catches CLI's built-in AskUserQuestion button callbacks (ask:*)
+    since we can't hide them.
+    """
     query = update.callback_query
     if query is None:
         return
 
     data = query.data or ""
     parts = data.split(":")
-    if len(parts) != 3 or parts[0] != "askq":
-        return
 
-    _prefix, q_idx_str, action = parts
-    q_idx = int(q_idx_str)
+    # Handle our own buttons (askq:*) or CLI's built-in ones (ask:*)
+    if parts[0] == "askq" and len(parts) == 3:
+        _prefix, q_idx_str, action = parts
+        q_idx = int(q_idx_str)
+        user_id = query.from_user.id if query.from_user else 0
+        chat_id = query.message.chat.id if query.message else 0
+        pq = get_pending(user_id, chat_id)
+        print(f"=== CALLBACK: get_pending, idx={q_idx}, label={pq.question_text if pq else 'N/A'}")
 
-    user_id = query.from_user.id if query.from_user else 0
-    chat_id = query.message.chat.id if query.message else 0
-    pq = get_pending(user_id, chat_id)
+        if pq is None:
+            await query.answer("Question expired.", show_alert=True)
+            return
 
-    if pq is None:
-        await query.answer("Question expired.", show_alert=True)
-        return
+        # Single select: action is a digit
+        if action.isdigit():
+            idx = int(action)
+            label = pq.options[idx].get("label", f"Option {idx}")
+            print(f"=== CALLBACK: single select, idx={idx}, label={label!r}")
+            print(f"=== CALLBACK: user_id={user_id}, chat_id={chat_id}")
+            print(f"=== CALLBACK: pending keys BEFORE resolve={list(_pending.keys())} ===")
+            try:
+                resolve_pending(user_id, chat_id, label)
+            except Exception as e:
+                print(f"=== CALLBACK: resolve_pending EXCEPTION: {e}")
+                import traceback
+                traceback.print_exc()
+            print(f"=== CALLBACK: pending keys AFTER resolve={list(_pending.keys())} ===")
+            await query.answer()
+            await query.edit_message_text(f"✓ {label}")
+            return
+        else:
+            print(f"=== CALLBACK: non-digit action={action!r} ===")
 
-    # Single select: action is a digit
-    if action.isdigit():
-        idx = int(action)
-        label = pq.options[idx].get("label", f"Option {idx}")
-        resolve_pending(user_id, chat_id, label)
+        # Multi-select toggle: action starts with "t"
+        if action.startswith("t") and action[1:].isdigit():
+            idx = int(action[1:])
+            if idx in pq.selected:
+                pq.selected.discard(idx)
+            else:
+                pq.selected.add(idx)
+#            print(f"=== CALLBACK: build_multi_select_keyboard ===")
+            keyboard = build_multi_select_keyboard(pq.options, q_idx, pq.selected)
+#            print(f"=== CALLBACK: keyboard ===")
+            await query.answer()
+#            print(f"=== CALLBACK: answer ===")
+            await query.edit_message_reply_markup(reply_markup=keyboard)
+#            print(f"=== CALLBACK: edit_message_reply_markup ===")
+            return
+
+        # Multi-select done
+        if action == "done":
+            labels = [
+                pq.options[i].get("label", f"Option {i}")
+                for i in sorted(pq.selected)
+            ]
+            answer = ", ".join(labels)
+            resolve_pending(user_id, chat_id, answer)
+            await query.answer()
+            await query.edit_message_text(f"✓ {answer}")
+            return
+
+        # Other: free-text input requested
+        if action == "other":
+            pq.awaiting_other = True
+            await query.answer()
+            await query.edit_message_text("Type your answer:")
+            return
+
+    elif parts[0] == "ask":
+        # CLI's built-in AskUserQuestion button.
+        # Callback format: "ask:<full_option_label>"
+        label = ":".join(parts[1:])
+        print(f"=== CALLBACK: CLI button clicked, label={label!r}, all_parts={parts}")
+
+        # Find any pending question
+        for (uid, cid), pq in list(_pending.items()):
+            print(f"=== CALLBACK: resolving for user={uid} chat={cid}, awaiting_other={pq.awaiting_other}")
+
+            # Check if user clicked "Other" or similar free-text option
+            is_other = label.lower() in ("other", "other…", "other...", "khác", "tùy chọn khác", "nhập khác")
+            if is_other:
+                print(f"=== CALLBACK: 'Other' clicked — setting awaiting_other")
+                pq.awaiting_other = True
+                await query.answer()
+                await query.edit_message_text("Type your answer:")
+                return
+
+            print(f"=== CALLBACK: resolving with label={label!r}")
+            resolve_pending(uid, cid, label)
+            break
+
         await query.answer()
         await query.edit_message_text(f"✓ {label}")
         return
 
-    # Multi-select toggle: action starts with "t"
-    if action.startswith("t") and action[1:].isdigit():
-        idx = int(action[1:])
-        if idx in pq.selected:
-            pq.selected.discard(idx)
-        else:
-            pq.selected.add(idx)
-        keyboard = build_multi_select_keyboard(pq.options, q_idx, pq.selected)
-        await query.answer()
-        await query.edit_message_reply_markup(reply_markup=keyboard)
-        return
-
-    # Multi-select done
-    if action == "done":
-        labels = [
-            pq.options[i].get("label", f"Option {i}")
-            for i in sorted(pq.selected)
-        ]
-        answer = ", ".join(labels)
-        resolve_pending(user_id, chat_id, answer)
-        await query.answer()
-        await query.edit_message_text(f"✓ {answer}")
-        return
-
-    # Other: free-text input requested
-    if action == "other":
-        pq.awaiting_other = True
-        await query.answer()
-        await query.edit_message_text("Type your answer:")
-        return
+    # Catch-all for debugging
+    print(f"=== CALLBACK: UNMATCHED callback data: {data!r}, parts={parts} ===")
+    await query.answer("Not a question button.")
 
 
 async def askq_other_text(
