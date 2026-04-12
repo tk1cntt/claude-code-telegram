@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 import structlog
 
+from src.config.loader import create_bot_settings
 from src.config.multi_bot import BotConfig, MultiBotConfig
 from src.config.settings import Settings
 from src.storage.facade import Storage
@@ -41,6 +42,7 @@ class BotManager:
         multi_config: MultiBotConfig,
         global_settings: Settings,
         storage: Storage,
+        bot_settings_list: Optional[List[Settings]] = None,
     ) -> None:
         """Initialize BotManager with config references.
 
@@ -48,6 +50,8 @@ class BotManager:
             multi_config: Multi-bot YAML configuration
             global_settings: Global Settings loaded from .env
             storage: Shared Storage instance (multi-tenant from Phase 9)
+            bot_settings_list: Optional per-bot Settings list. If None,
+                created from multi_config + global_settings.
         """
         self.multi_config = multi_config
         self.global_settings = global_settings
@@ -55,6 +59,15 @@ class BotManager:
         self._bot_registry: Dict[str, BotHealth] = {}
         self._bot_instances: Dict[str, ClaudeCodeBot] = {}
         self._bot_tasks: Dict[str, asyncio.Task] = {}
+
+        # Build per-bot settings map if provided
+        self._bot_settings: Dict[str, Settings] = {}
+        if bot_settings_list is not None:
+            for bc, bs in zip(multi_config.bots, bot_settings_list):
+                self._bot_settings[bc.id] = bs
+        else:
+            for bc in multi_config.bots:
+                self._bot_settings[bc.id] = create_bot_settings(bc, global_settings)
 
     # --- Health tracking ---
 
@@ -254,9 +267,8 @@ class BotManager:
     ) -> bool:
         """Start a single bot with up to 3 retries and exponential backoff.
 
-        Retry targets bot.initialize() (non-blocking, can fail on Telegram
-        API errors). On success, bot.start() is launched as an asyncio.Task
-        that runs the polling loop concurrently.
+        Creates the bot instance and launches bot.start() as an asyncio.Task.
+        The bot.start() method handles its own initialization.
 
         Backoff delays: 1s, 2s, 4s between attempts.
 
@@ -284,25 +296,28 @@ class BotManager:
                 # Create the bot instance (also initializes health entry)
                 bot = self._create_bot_instance(
                     bot_config=bot_config,
-                    settings=self.global_settings,
+                    settings=self._bot_settings.get(bot_config.id, self.global_settings),
                     storage=self.storage,
                     shared_bus=shared_bus,
                     shared_validator=shared_validator,
                 )
 
-                # Initialize the bot (non-blocking, can raise on Telegram API)
-                await bot.initialize()
-
-                # Launch the polling loop as a background task
+                # Launch bot.start() as a background task with error handling.
+                # bot.start() handles its own initialization internally,
+                # so we do NOT call bot.initialize() here — that would
+                # create duplicate polling sessions (409 Conflict).
                 bot_task = asyncio.create_task(
-                    self._run_bot_loop(bot, bot_id),
+                    self._bot_polling_loop(bot, bot_id),
                     name=f"bot-{bot_id}",
                 )
                 self._bot_tasks[bot_id] = bot_task
 
-                self._update_health(bot_id, "running")
-                logger.info("Bot started successfully", bot_id=bot_id)
-                return True
+                # Give the bot a moment to initialize before marking it running
+                await asyncio.sleep(0.5)
+                if bot.app is not None:
+                    self._update_health(bot_id, "running")
+                    logger.info("Bot started successfully", bot_id=bot_id)
+                    return True
 
             except Exception as e:
                 logger.warning(
@@ -338,7 +353,7 @@ class BotManager:
 
         return False
 
-    async def _run_bot_loop(self, bot: ClaudeCodeBot, bot_id: str) -> None:
+    async def _bot_polling_loop(self, bot: ClaudeCodeBot, bot_id: str) -> None:
         """Run the bot's polling loop with error handling.
 
         This is launched as an asyncio.Task per bot. If the polling
