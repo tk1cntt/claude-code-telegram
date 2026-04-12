@@ -288,45 +288,6 @@ async def handle_confirm_callback(
         )
 
 
-async def handle_ask_user_question_callback(
-    query, answer: str, context: ContextTypes.DEFAULT_TYPE
-) -> None:
-    """Handle user selecting an option from AskUserQuestion inline keyboard."""
-    # Acknowledge selection — the answer will be used to resume the paused session
-    pending_q = context.user_data.get("pending_question", {})
-    question = pending_q.get("question", "your question")
-
-    # Store selected answer so the waiting handler can use it
-    context.user_data["ask_user_answer"] = answer
-
-    await query.edit_message_text(
-        f"✅ <b>Selected:</b> {answer}\n\n"
-        f"<i>Sending your answer to Claude...</i>",
-        parse_mode="HTML",
-    )
-
-    # Signal the waiting handler to resume
-    ask_response_event = context.user_data.get("ask_response_event")
-    if ask_response_event and hasattr(ask_response_event, "set"):
-        ask_response_event.set()
-        logger.info("Signaled AskUserQuestion response event", answer=answer[:50])
-    else:
-        # Fallback: no waiting handler found — send trigger message as before
-        logger.warning("No ask_response_event found, using fallback trigger message")
-        chat = query.message.chat
-        msg_thread_id = getattr(query.message, "message_thread_id", None)
-        try:
-            kwargs = {
-                "chat_id": chat.id,
-                "text": answer,
-            }
-            if msg_thread_id is not None:
-                kwargs["message_thread_id"] = msg_thread_id
-            await context.bot.send_message(**kwargs)
-        except Exception as e:
-            logger.warning("Failed to send answer trigger", error=str(e))
-
-
 # Action handlers
 
 

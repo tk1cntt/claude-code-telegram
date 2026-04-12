@@ -410,6 +410,16 @@ class MessageOrchestrator:
             )
         )
 
+        # AskUserQuestion interactive callbacks (PreToolUse hook approach)
+        from .features.interactive_questions import askq_callback, askq_other_text
+
+        app.add_handler(
+            CallbackQueryHandler(askq_callback, pattern=r"^askq:")
+        )
+        app.add_handler(
+            MessageHandler(filters.TEXT & ~filters.COMMAND, askq_other_text)
+        )
+
         # Only cd: callbacks (for project selection), scoped by pattern
         app.add_handler(
             CallbackQueryHandler(
@@ -927,22 +937,6 @@ class MessageOrchestrator:
             if interrupt_event is not None and interrupt_event.is_set():
                 return
 
-            # Intercept AskUserQuestion tool calls — send keyboard and interrupt SDK
-            if update_obj.tool_calls:
-                for tc in update_obj.tool_calls:
-                    tc_name = tc.get("name", "")
-                    if tc_name == "AskUserQuestion":
-                        if update is not None and context is not None:
-                            from ..bot.handlers.message import _handle_ask_user_question
-
-                            keyboard_sent = await _handle_ask_user_question(
-                                update, context, tc.get("input", {})
-                            )
-                            # Only interrupt if keyboard was sent successfully.
-                            # If send failed, let SDK continue — user never saw the question.
-                            if keyboard_sent and interrupt_event is not None:
-                                interrupt_event.set()
-
             # Intercept send_image_to_user MCP tool calls.
             # The SDK namespaces MCP tools as "mcp__<server>__<tool>",
             # so match both the bare name and the namespaced variant.
@@ -1222,6 +1216,14 @@ class MessageOrchestrator:
 
         success = True
         try:
+            tg_ctx = {
+                "bot": context.bot,
+                "chat_id": chat.id,
+                "user_id": user_id,
+                "thread_id": getattr(update.message, "message_thread_id", None)
+                if update.message
+                else None,
+            }
             claude_response = await claude_integration.run_command(
                 prompt=message_text,
                 working_directory=current_dir,
@@ -1231,6 +1233,7 @@ class MessageOrchestrator:
                 force_new=force_new,
                 interrupt_event=interrupt_event,
                 plan_mode=plan_mode,
+                telegram_context=tg_ctx,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -1477,6 +1480,14 @@ class MessageOrchestrator:
 
         heartbeat = self._start_typing_heartbeat(chat)
         try:
+            tg_ctx = {
+                "bot": context.bot,
+                "chat_id": chat.id,
+                "user_id": user_id,
+                "thread_id": getattr(update.message, "message_thread_id", None)
+                if update.message
+                else None,
+            }
             claude_response = await claude_integration.run_command(
                 prompt=prompt,
                 working_directory=current_dir,
@@ -1484,6 +1495,7 @@ class MessageOrchestrator:
                 session_id=session_id,
                 on_stream=on_stream,
                 force_new=force_new,
+                telegram_context=tg_ctx,
             )
 
             if force_new:
@@ -1778,6 +1790,14 @@ class MessageOrchestrator:
 
         success = True
         try:
+            tg_ctx = {
+                "bot": context.bot,
+                "chat_id": chat.id,
+                "user_id": user_id,
+                "thread_id": getattr(update.message, "message_thread_id", None)
+                if update.message
+                else None,
+            }
             claude_response = await claude_integration.run_command(
                 prompt=text,
                 working_directory=current_dir,
@@ -1786,6 +1806,7 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 interrupt_event=interrupt_event,
+                telegram_context=tg_ctx,
             )
 
             if force_new:

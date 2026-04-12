@@ -1,7 +1,6 @@
-"""Tests for Phase 2 and Phase 3 streaming features.
+"""Tests for Phase 2 streaming features.
 
 Phase 2: Thinking blocks, tool visibility, StreamUpdate.thinking field
-Phase 3: AskUserQuestion interception, callback handler, answer prepending
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,11 +9,7 @@ import pytest
 from telegram import Update, Message, Chat, User, CallbackQuery, InlineKeyboardMarkup
 
 from src.claude.sdk_integration import StreamUpdate
-from src.bot.handlers.message import (
-    _handle_ask_user_question,
-    _format_progress_update,
-)
-from src.bot.handlers.callback import handle_ask_user_question_callback
+from src.bot.handlers.message import _format_progress_update
 
 
 # ─── Phase 2: StreamUpdate.thinking ───────────────────────────────────────
@@ -120,114 +115,6 @@ class TestFormatProgressUpdate:
         assert result is not None
         # Should contain truncated version + "..."
         assert "..." in result
-
-
-# ─── Phase 3: AskUserQuestion ─────────────────────────────────────────────
-
-class TestHandleAskUserQuestion:
-    """Verify AskUserQuestion inline keyboard generation."""
-
-    @pytest.mark.asyncio
-    async def test_sends_keyboard_with_options(self):
-        """Displays inline keyboard with all options."""
-        fake_chat = MagicMock(spec=Chat, id=123)
-        fake_msg = MagicMock(spec=Message, message_thread_id=None)
-        fake_update = MagicMock(spec=Update)
-        fake_update.effective_chat = fake_chat
-        fake_update.message = fake_msg
-
-        fake_context = MagicMock()
-        fake_context.bot.send_message = AsyncMock()
-        fake_context.user_data = {}
-
-        tool_input = {
-            "question": "What color?",
-            "options": ["Red", "Blue", "Green"],
-        }
-
-        await _handle_ask_user_question(fake_update, fake_context, tool_input)
-
-        # Verify keyboard was sent
-        call_kwargs = fake_context.bot.send_message.call_args[1]
-        assert call_kwargs["text"] is not None
-        assert "What color?" in call_kwargs["text"]
-        assert call_kwargs["reply_markup"] is not None
-        markup = call_kwargs["reply_markup"]
-        assert isinstance(markup, InlineKeyboardMarkup)
-
-        # Verify 3 buttons
-        keyboard = markup.inline_keyboard
-        assert len(keyboard) == 3
-        assert keyboard[0][0].text == "Red"
-        assert keyboard[0][0].callback_data == "ask:Red"
-        assert keyboard[1][0].text == "Blue"
-        assert keyboard[1][0].callback_data == "ask:Blue"
-
-        # Verify pending question stored
-        assert fake_context.user_data["pending_question"] == tool_input
-
-    @pytest.mark.asyncio
-    async def test_empty_options_noop(self):
-        """No keyboard sent if options list is empty."""
-        fake_context = MagicMock()
-        fake_context.bot.send_message = AsyncMock()
-        fake_update = MagicMock()
-
-        await _handle_ask_user_question(fake_update, fake_context, {"options": []})
-        fake_context.bot.send_message.assert_not_called()
-
-
-class TestHandleAskUserQuestionCallback:
-    """Verify callback handler for AskUserQuestion responses."""
-
-    @pytest.mark.asyncio
-    async def test_acknowledges_selection(self):
-        """Edits message to show selection and stores answer."""
-        fake_chat = MagicMock(spec=Chat, id=123)
-        fake_query = MagicMock(spec=CallbackQuery)
-        fake_query.message = MagicMock(spec=Message)
-        fake_query.message.chat = fake_chat
-        fake_query.message.message_thread_id = None
-        fake_query.edit_message_text = AsyncMock()
-
-        fake_context = MagicMock()
-        fake_context.user_data = {
-            "pending_question": {"question": "What color?", "options": ["Red", "Blue"]},
-        }
-        fake_context.bot.send_message = AsyncMock()
-
-        await handle_ask_user_question_callback(fake_query, "Red", fake_context)
-
-        # Verify message edited
-        edit_call = fake_query.edit_message_text.call_args[0][0]
-        assert "Selected:" in edit_call
-        assert "Red" in edit_call
-
-        # Verify answer stored
-        assert fake_context.user_data["ask_user_answer"] == "Red"
-
-        # Verify trigger message sent
-        send_call = fake_context.bot.send_message.call_args[1]
-        assert send_call["text"] == "Red"
-
-    @pytest.mark.asyncio
-    async def test_thread_id_forwarded(self):
-        """Message thread ID is forwarded to bot.send_message."""
-        fake_chat = MagicMock(spec=Chat, id=123)
-        fake_query = MagicMock(spec=CallbackQuery)
-        fake_query.message = MagicMock(spec=Message)
-        fake_query.message.chat = fake_chat
-        fake_query.message.message_thread_id = 999
-        fake_query.edit_message_text = AsyncMock()
-
-        fake_context = MagicMock()
-        fake_context.user_data = {}
-        fake_context.bot.send_message = AsyncMock()
-
-        await handle_ask_user_question_callback(fake_query, "Blue", fake_context)
-
-        send_call = fake_context.bot.send_message.call_args[1]
-        assert send_call["message_thread_id"] == 999
 
 
 # ─── Phase 3: can_use_tool allows interactive tools ───────────────────────

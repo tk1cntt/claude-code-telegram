@@ -82,9 +82,9 @@ def deps():
     }
 
 
-def test_agentic_registers_15_commands(agentic_settings, deps):
+def test_agentic_registers_17_commands(agentic_settings, deps):
     """Agentic mode registers start, help, new, status, verbose, skills, repo, cd, pwd,
-    projects, export, actions, git, plan, act, restart commands."""
+    projects, export, actions, git, plan, act, restart, stop commands."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     app = MagicMock()
     app.add_handler = MagicMock()
@@ -101,7 +101,7 @@ def test_agentic_registers_15_commands(agentic_settings, deps):
     ]
     commands = [h[0][0].commands for h in cmd_handlers]
 
-    assert len(cmd_handlers) == 16
+    assert len(cmd_handlers) == 17
     assert frozenset({"start"}) in commands
     assert frozenset({"skills"}) in commands
     assert frozenset({"help"}) in commands
@@ -120,8 +120,8 @@ def test_agentic_registers_15_commands(agentic_settings, deps):
     assert frozenset({"restart"}) in commands
 
 
-def test_classic_registers_16_commands(classic_settings, deps):
-    """Classic mode registers all 16 commands."""
+def test_classic_registers_17_commands(classic_settings, deps):
+    """Classic mode registers all 17 commands."""
     orchestrator = MessageOrchestrator(classic_settings, deps)
     app = MagicMock()
     app.add_handler = MagicMock()
@@ -136,7 +136,7 @@ def test_classic_registers_16_commands(classic_settings, deps):
         if isinstance(call[0][0], CommandHandler)
     ]
 
-    assert len(cmd_handlers) == 16
+    assert len(cmd_handlers) == 17
 
 
 def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
@@ -160,21 +160,21 @@ def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
         if isinstance(call[0][0], CallbackQueryHandler)
     ]
 
-    # 6 message handlers (text, document, photo, voice, unknown commands passthrough, group @mention)
-    assert len(msg_handlers) == 6
-    # 2 callback handlers (stop: + cd:)
-    assert len(cb_handlers) == 2
+    # 7 message handlers (text, document, photo, voice, unknown commands passthrough, group @mention, askq_other_text)
+    assert len(msg_handlers) == 7
+    # 3 callback handlers (stop: + askq: + cd:)
+    assert len(cb_handlers) == 3
 
 
 async def test_agentic_bot_commands(agentic_settings, deps):
-    """Agentic mode returns 20 bot commands (15 core + 5 vault)."""
+    """Agentic mode returns 21 bot commands (16 core + 5 vault)."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     commands = await orchestrator.get_bot_commands()
 
-    assert len(commands) == 20
+    assert len(commands) == 21
     cmd_names = [c.command for c in commands]
     assert cmd_names == [
-        "start", "help", "new", "status", "verbose", "repo",
+        "start", "help", "new", "status", "list_bots", "verbose", "repo",
         "cd", "pwd", "projects", "export", "actions", "git",
         "plan", "act", "restart",
         "today", "closeday", "capture", "schedule", "context",
@@ -354,7 +354,7 @@ async def test_agentic_callback_scoped_to_cd_pattern(agentic_settings, deps):
         if isinstance(call[0][0], CallbackQueryHandler)
     ]
 
-    assert len(cb_handlers) == 2
+    assert len(cb_handlers) == 3  # stop:, askq:, cd:
     # Find the cd: handler by pattern
     cd_handler = [h for h in cb_handlers if h.pattern and h.pattern.match("cd:x")]
     assert len(cd_handler) == 1

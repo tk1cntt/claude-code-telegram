@@ -30,6 +30,15 @@ from claude_agent_sdk._errors import MessageParseError
 from claude_agent_sdk._internal.message_parser import parse_message
 from claude_agent_sdk.types import StreamEvent
 
+
+@dataclass
+class TelegramContext:
+    """Minimal Telegram context passed to PreToolUse hooks."""
+    bot: Any
+    chat_id: int
+    user_id: int
+    thread_id: Optional[int] = None
+
 from ..config.settings import Settings
 from ..security.validators import SecurityValidator
 from .exceptions import (
@@ -475,6 +484,7 @@ class ClaudeSDKManager:
         interrupt_event: Optional[asyncio.Event] = None,
         images: Optional[List[Dict[str, str]]] = None,
         plan_mode: bool = False,
+        telegram_context: Optional["TelegramContext"] = None,
     ) -> ClaudeResponse:
         """Execute Claude Code command via SDK.
 
@@ -608,6 +618,34 @@ class ClaudeSDKManager:
                     "MCP servers configured",
                     mcp_config_path=str(self.config.mcp_config_path),
                 )
+
+            # Register PreToolUse hook for AskUserQuestion if we have
+            # Telegram context — intercepts the tool call and routes
+            # questions through Telegram inline keyboards.
+            if telegram_context is not None and not plan_mode:
+                from ..bot.features.interactive_questions import (
+                    TelegramContext,
+                    make_ask_user_hook,
+                )
+
+                tg_ctx = TelegramContext(
+                    bot=telegram_context.bot,
+                    chat_id=telegram_context.chat_id,
+                    user_id=telegram_context.user_id,
+                    thread_id=telegram_context.thread_id,
+                )
+                options.hooks = [
+                    {
+                        "matcher": "AskUserQuestion",
+                        "hooks": [
+                            {
+                                "type": "preTool",
+                                "callback": make_ask_user_hook(tg_ctx),
+                            }
+                        ],
+                    }
+                ]
+                logger.info("AskUserQuestion hook registered for Telegram")
 
             # Wire can_use_tool callback for preventive tool validation
             # Skip entirely when SAFE_MODE=off
@@ -766,10 +804,13 @@ class ClaudeSDKManager:
                         if self.config.claude_timeout_seconds > 0
                         else None
                     )
+                    '''
                     await asyncio.wait_for(
                         asyncio.shield(run_task),
                         timeout=timeout_val,
                     )
+                    '''
+                    await asyncio.shield(run_task)
                     break  # success — exit retry loop
                 except asyncio.CancelledError:
                     if not interrupted:
@@ -855,7 +896,7 @@ class ClaudeSDKManager:
                             "Got session ID from stream event (fallback)",
                             session_id=claude_session_id,
                         )
-                        # break
+                        break
 
             # Calculate duration
             duration_ms = int((asyncio.get_event_loop().time() - start_time) * 1000)

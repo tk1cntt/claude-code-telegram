@@ -314,100 +314,6 @@ def _format_process_error(error_str: str) -> str:
     )
 
 
-async def _handle_ask_user_question(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    tool_input: dict,
-) -> bool:
-    """Handle Claude's AskUserQuestion tool call.
-
-    Sends an inline keyboard with options AND a plain text fallback.
-    If inline keyboard fails to render, the text message still shows
-    the question and options so the user can type their answer manually.
-
-    Returns True if keyboard was sent successfully, False otherwise.
-    """
-    question = tool_input.get("question", "Please choose an option:")
-    options = tool_input.get("options", [])
-
-    if not options:
-        # No options — let SDK continue (it will handle empty options internally)
-        return True
-
-    # Build inline keyboard
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                text=opt,
-                callback_data=f"ask:{opt}",
-            )
-        ]
-        for opt in options
-    ]
-
-    reply_markup = InlineKeyboardMarkup(keyboard)
-
-    # Build numbered options text as fallback / reference
-    options_text = "\n".join(
-        f"{i + 1}. {opt}" for i, opt in enumerate(options)
-    )
-    full_text = (
-        f"❓ <b>{escape_html(question)}</b>\n\n"
-        f"<i>Please select an option below:</i>\n\n"
-        f"{options_text}\n\n"
-        f"<i>Tap a button or type the option number / text to reply.</i>"
-    )
-
-    # Store pending question state
-    context.user_data["pending_question"] = {
-        "question": question,
-        "options": options,
-    }
-
-    # Send question to user
-    chat = update.effective_chat
-    msg_thread_id = getattr(update.message, "message_thread_id", None) if update.message else None
-
-    # Try sending with inline keyboard first
-    try:
-        kwargs = {
-            "chat_id": chat.id,
-            "text": full_text,
-            "reply_markup": reply_markup,
-            "parse_mode": "HTML",
-        }
-        if msg_thread_id is not None:
-            kwargs["message_thread_id"] = msg_thread_id
-        await context.bot.send_message(**kwargs)
-        return True
-    except Exception as e:
-        logger.warning(
-            "AskUserQuestion keyboard send failed, falling back to text-only",
-            error=str(e),
-        )
-
-    # Fallback: send plain text without keyboard
-    try:
-        kwargs = {
-            "chat_id": chat.id,
-            "text": full_text,
-            "parse_mode": "HTML",
-        }
-        if msg_thread_id is not None:
-            kwargs["message_thread_id"] = msg_thread_id
-        await context.bot.send_message(**kwargs)
-        # Keyboard failed but text was sent — user can still type answer
-        return True
-    except Exception as e2:
-        logger.error(
-            "AskUserQuestion text fallback also failed",
-            error=str(e2),
-        )
-        # Clean up pending state so we don't wait for a response that'll never come
-        context.user_data.pop("pending_question", None)
-        return False
-
-
 async def handle_text_message(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
@@ -415,19 +321,6 @@ async def handle_text_message(
     user_id = update.effective_user.id
     message_text = update.message.text
     settings: Settings = context.bot_data["settings"]
-
-    # Prepend answer from pending AskUserQuestion if present
-    pending_q = context.user_data.pop("pending_question", None)
-    if pending_q:
-        question = pending_q.get("question", "")
-        # If user typed custom response, use it; otherwise use stored answer
-        user_answer = context.user_data.pop("ask_user_answer", message_text)
-        message_text = f"My answer to '{question}': {user_answer}"
-        logger.info(
-            "Prepending answer to pending question",
-            question=question,
-            answer=user_answer[:50],
-        )
 
     # Get services
     rate_limiter: Optional[RateLimiter] = context.bot_data.get("rate_limiter")
@@ -491,9 +384,6 @@ async def handle_text_message(
         running_tool_start: Optional[float] = None
         running_tool_name: Optional[str] = None
 
-        # Shared container for interrupt_event (updated each loop iteration)
-        _interrupt_container = {"event": None}
-
         async def stream_handler(update_obj):
             nonlocal last_stream_event, running_tool_start, running_tool_name
             last_stream_event = asyncio.get_event_loop().time()
@@ -525,16 +415,6 @@ async def handle_text_message(
                         )
                         if img:
                             mcp_images.append(img)
-
-                    # Intercept AskUserQuestion tool calls
-                    if tc_name == "AskUserQuestion":
-                        keyboard_sent = await _handle_ask_user_question(
-                            update, context, tc.get("input", {})
-                        )
-                        # Only interrupt if keyboard was sent successfully.
-                        # If send failed, let SDK continue — user never saw the question.
-                        if keyboard_sent and _interrupt_container["event"] is not None:
-                            _interrupt_container["event"].set()
 
             try:
                 progress_text = await _format_progress_update(update_obj)
@@ -579,105 +459,71 @@ async def handle_text_message(
         # Check plan mode toggle
         plan_mode = bool(context.user_data.get("plan_mode"))
 
-        # AskUserQuestion pause/resume: loop until no pending question
-        max_resumes = 5  # Prevent infinite loops
-        resume_count = 0
+        # Create interrupt event for this run
+        interrupt_event: Optional[asyncio.Event] = asyncio.Event()
 
-        while resume_count <= max_resumes:
-            # Create interrupt event for this run
-            interrupt_event: Optional[asyncio.Event] = asyncio.Event()
-            _interrupt_container["event"] = interrupt_event
+        # Run Claude command
+        try:
+            tg_ctx = {
+                "bot": context.bot,
+                "chat_id": chat.id,
+                "user_id": user_id,
+                "thread_id": getattr(update.message, "message_thread_id", None)
+                if update.message
+                else None,
+            }
+            claude_response = await claude_integration.run_command(
+                prompt=message_text,
+                working_directory=current_dir,
+                user_id=user_id,
+                session_id=session_id,
+                on_stream=stream_handler,
+                force_new=force_new,
+                interrupt_event=interrupt_event,
+                plan_mode=plan_mode,
+                telegram_context=tg_ctx,
+            )
 
-            # Create response event for AskUserQuestion
-            ask_response_event: asyncio.Event = asyncio.Event()
-            context.user_data["ask_response_event"] = ask_response_event
+            # New session created successfully — clear the one-shot flag
+            if force_new:
+                context.user_data["force_new_session"] = False
 
-            # Run Claude command with interrupt support
-            try:
-                claude_response = await claude_integration.run_command(
-                    prompt=message_text,
-                    working_directory=current_dir,
-                    user_id=user_id,
-                    session_id=session_id,
-                    on_stream=stream_handler,
-                    force_new=force_new,
-                    interrupt_event=interrupt_event,
-                    plan_mode=plan_mode,
-                )
+            # Update session ID
+            context.user_data["claude_session_id"] = claude_response.session_id
 
-                # New session created successfully — clear the one-shot flag
-                if force_new:
-                    context.user_data["force_new_session"] = False
+            # Check if Claude changed the working directory and update our tracking
+            _update_working_directory_from_claude_response(
+                claude_response, context, settings, user_id
+            )
 
-                # Update session ID
-                context.user_data["claude_session_id"] = claude_response.session_id
-
-                # Check if Claude changed the working directory and update our tracking
-                _update_working_directory_from_claude_response(
-                    claude_response, context, settings, user_id
-                )
-
-                # Log interaction to storage
-                if storage:
-                    try:
-                        await storage.save_claude_interaction(
-                            user_id=user_id,
-                            session_id=claude_response.session_id,
-                            prompt=message_text,
-                            response=claude_response,
-                            ip_address=None,  # Telegram doesn't provide IP
-                        )
-                    except Exception as e:
-                        logger.warning("Failed to log interaction to storage", error=str(e))
-
-                # Format response
-                from ..utils.formatting import ResponseFormatter
-
-                formatter = ResponseFormatter(settings)
-                formatted_messages = formatter.format_claude_response(
-                    claude_response.content
-                )
-
-            except Exception as e:
-                logger.error("Claude integration failed", error=str(e), user_id=user_id)
-                from ..utils.formatting import FormattedMessage
-
-                formatted_messages = [
-                    FormattedMessage(_format_error_message(e), parse_mode="HTML")
-                ]
-
-            # Check if interrupted due to AskUserQuestion
-            pending_q = context.user_data.pop("pending_question", None)
-            if pending_q and resume_count < max_resumes:
-                # SDK was interrupted by AskUserQuestion detection — wait for user response
-                logger.info(
-                    "Pausing for AskUserQuestion response",
-                    question=pending_q.get("question", "")[:80],
-                )
+            # Log interaction to storage
+            if storage:
                 try:
-                    # Wait for user to respond via inline keyboard callback
-                    await asyncio.wait_for(ask_response_event.wait(), timeout=300)
-                except asyncio.TimeoutError:
-                    logger.warning("AskUserQuestion response timed out after 300s")
-
-                # Get user's answer
-                answer = context.user_data.pop("ask_user_answer", "")
-                if answer:
-                    # Resume with the answer prepended
-                    question_text = pending_q.get("question", "")
-                    message_text = f"My answer to '{question_text}': {answer}"
-                    resume_count += 1
-                    logger.info(
-                        "Resuming session with user answer",
-                        answer=answer[:50],
-                        resume_count=resume_count,
+                    await storage.save_claude_interaction(
+                        user_id=user_id,
+                        session_id=claude_response.session_id,
+                        prompt=message_text,
+                        response=claude_response,
+                        ip_address=None,  # Telegram doesn't provide IP
                     )
-                    continue  # Loop back with the answer
-                else:
-                    logger.warning("No answer received, ending session")
+                except Exception as e:
+                    logger.warning("Failed to log interaction to storage", error=str(e))
 
-            # No pending question or max resumes reached — break loop
-            break
+            # Format response
+            from ..utils.formatting import ResponseFormatter
+
+            formatter = ResponseFormatter(settings)
+            formatted_messages = formatter.format_claude_response(
+                claude_response.content
+            )
+
+        except Exception as e:
+            logger.error("Claude integration failed", error=str(e), user_id=user_id)
+            from ..utils.formatting import FormattedMessage
+
+            formatted_messages = [
+                FormattedMessage(_format_error_message(e), parse_mode="HTML")
+            ]
 
         # Cancel heartbeat and delete progress message
         heartbeat_task.cancel()
