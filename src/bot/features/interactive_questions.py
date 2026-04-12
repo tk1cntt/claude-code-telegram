@@ -206,17 +206,31 @@ def make_ask_user_hook(
 
             try:
                 answer = await future
+                logger.info(
+                    "AskUserQuestion hook: received answer",
+                    question=q_text,
+                    answer=answer,
+                )
             except asyncio.CancelledError:
+                logger.info(
+                    "AskUserQuestion hook: question cancelled",
+                    question=q_text,
+                )
                 return {}
 
             answers[q_text] = answer
 
-        return {
+        result = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "updatedInput": {**tool_input, "answers": answers},
             }
         }
+        logger.info(
+            "AskUserQuestion hook: returning updatedInput",
+            answers=answers,
+        )
+        return result
 
     return hook
 
@@ -228,8 +242,14 @@ def make_ask_user_hook(
 
 async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle inline keyboard callbacks for interactive questions (askq:* pattern)."""
-    query = update.callback_query
-    if query is None:
+    try:
+        query = update.callback_query
+        logger.info("askq_callback ENTER", query_data=getattr(query, "data", None) if query else None)
+        if query is None:
+            logger.warning("askq_callback: no query")
+            return
+    except Exception:
+        logger.exception("askq_callback: early error")
         return
 
     data = query.data or ""
@@ -257,6 +277,7 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if action.isdigit():
         idx = int(action)
         label = pq.options[idx].get("label", f"Option {idx}")
+        logger.info("askq_callback: single select", label=label, idx=idx)
         resolve_pending(user_id, chat_id, label)
         await query.answer()
         await query.edit_message_text(f"✓ {label}")
