@@ -737,6 +737,10 @@ class ClaudeSDKManager:
 
                         messages.append(message)
 
+                        # Break on ResultMessage — the CLI is done, no more messages
+                        if isinstance(message, ResultMessage):
+                            break
+
                         # Handle streaming callback
                         if stream_callback:
                             try:
