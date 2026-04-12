@@ -662,9 +662,6 @@ class ClaudeSDKManager:
 
                         messages.append(message)
 
-                        if isinstance(message, ResultMessage):
-                            break
-
                         # Handle streaming callback
                         if stream_callback:
                             try:
@@ -677,6 +674,11 @@ class ClaudeSDKManager:
                                     error=str(callback_error),
                                     error_type=type(callback_error).__name__,
                                 )
+
+                        # DO NOT break on ResultMessage — the CLI process may
+                        # still be sending post-result events (session IDs,
+                        # hook outputs, tool results). Let the stream exhaust
+                        # naturally when the CLI process exits on its own.
                 finally:
                     logger.info(
                         "CLI process disconnecting",
