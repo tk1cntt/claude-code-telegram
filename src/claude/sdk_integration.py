@@ -770,8 +770,6 @@ class ClaudeSDKManager:
                                 telegram_context.chat_id,
                             )
 
-                    if call_id is not None:
-                        self._active_pids.pop(call_id, None)
                     logger.info(
                         "CLI process disconnecting",
                         cli_start_count=self._cli_start_count,
