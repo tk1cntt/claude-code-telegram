@@ -29,9 +29,143 @@ Boss agent mở rộng từ bot "boss" hiện tại trong `config/multi-bot.yaml
 ## Implementation Decisions
 
 ### Agent Profile Architecture
-- **Profile storage:** Separate file `config/agent-profiles.yaml` — tách biệt khỏi `config/multi-bot.yaml` (connection info vs behavior/permissions)
-- **Profile format:** YAML với các trường: role, description, skills[], tools[], allowed_bots[], max_concurrent_tasks, timeout_seconds, max_retries, can_dispatch_to[], can_receive_from[]
-- **Profile loading:** Load cùng lúc với multi-bot config khi startup
+- **Central config:** `config/agent-profiles.yaml` — Định nghĩa TẤT CẢ agents, roles, skills, tools, permissions. Source of truth cho framework.
+- **Per-agent file:** `{approved_directory}/AGENT.md` — Chứa role/skills/tools CỦA RIÊNG agent đó. Được inject vào system prompt để agent tự biết giới hạn của mình.
+- **Loading:** Load MỘT LẦN khi startup service. Boss và workers KHÔNG tự reload — chỉ dùng thông tin đã load sẵn.
+- **Loading flow:**
+  1. Service startup → load `config/agent-profiles.yaml` → build global agent registry
+  2. Với mỗi agent: load `{approved_directory}/AGENT.md` → inject vào system prompt của agent đó
+  3. Agent registry available cho toàn bộ system — Boss lookup worker skills từ đây
+- **Consistency:** `config/agent-profiles.yaml` là authoritative. `AGENT.md` phải match với entry tương ứng trong central config. Validation tại startup.
+
+### Agent Profile Schema (config/agent-profiles.yaml)
+```yaml
+agents:
+  boss:
+    role: coordinator
+    description: "Điều phối task, phân công worker, monitor status, recovery, báo cáo user"
+    skills:
+      - task_dispatch
+      - status_monitoring
+      - recovery_management
+      - user_communication
+    tools:
+      - telegram_send_message
+      - telegram_send_media
+      - telegram_inline_keyboard
+      - task_queue
+    allowed_bots: ["coder", "researcher", "qa"]
+    max_concurrent_tasks: 5
+    timeout_seconds: 3600
+    max_retries: 3
+    can_dispatch_to: ["coder", "researcher", "qa"]
+    can_receive_from: []
+
+  coder:
+    role: worker
+    description: "Viết code, refactor, debug, implement features"
+    skills:
+      - code_generation
+      - code_review
+      - debugging
+      - refactoring
+    tools:
+      - bash
+      - read_file
+      - write_file
+      - edit_file
+      - grep
+      - glob
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 2
+    timeout_seconds: 7200
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\coder_agent"
+
+  researcher:
+    role: worker
+    description: "Nghiên cứu domain, tìm patterns, best practices, alternatives"
+    skills:
+      - web_research
+      - codebase_analysis
+      - architecture_review
+      - documentation
+    tools:
+      - web_search
+      - web_fetch
+      - read_file
+      - write_file
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 3
+    timeout_seconds: 1800
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\researcher_agent"
+
+  qa:
+    role: worker
+    description: "Viết test, chạy test, báo cáo coverage, phát hiện bugs"
+    skills:
+      - unit_testing
+      - integration_testing
+      - test_coverage
+      - bug_detection
+    tools:
+      - bash
+      - read_file
+      - write_file
+      - grep
+      - glob
+      - pytest
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 2
+    timeout_seconds: 1800
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\qa_agent"
+```
+
+### AGENT.md Format (Per-Agent, Injected vào System Prompt)
+Mỗi agent có file `AGENT.md` trong `{approved_directory}/AGENT.md` — chứa THÔNG TIN CỦA RIÊNG agent đó, không phải toàn bộ.
+
+```markdown
+---
+agent_id: boss
+role: coordinator
+---
+
+# Boss Agent
+
+Bạn là Boss Agent — điều phối task giữa user và worker agents.
+
+## Role
+Điều phối task, phân công worker, monitor status, recovery, báo cáo user.
+
+## Skills được phép
+- task_dispatch
+- status_monitoring
+- recovery_management
+- user_communication
+
+## Tools được phép
+- telegram_send_message
+- telegram_send_media
+- telegram_inline_keyboard
+- task_queue
+
+## Worker agents bạn có thể giao tiếp
+- coder (code_generation, code_review, debugging, refactoring)
+- researcher (web_research, codebase_analysis, architecture_review, documentation)
+- qa (unit_testing, integration_testing, test_coverage, bug_detection)
+
+## Giới hạn
+- KHÔNG dispatch task cho bot ngoài danh sách allowed_bots
+- KHÔNG dùng tools ngoài danh sách tools được phép
+```
 
 ### Skill Enforcement (Defense in Depth)
 - **Layer 1 (Boss):** Check worker có skill phù hợp TRƯỚC khi dispatch — prevent wasted dispatch
@@ -104,97 +238,51 @@ Boss agent mở rộng từ bot "boss" hiện tại trong `config/multi-bot.yaml
 <specifics>
 ## Specific Implementation Details
 
-### Agent Profile Schema (config/agent-profiles.yaml)
-```yaml
-agents:
-  boss:
-    role: coordinator
-    description: "Điều phối task, phân công worker, monitor status, recovery, báo cáo user"
-    skills:
-      - task_dispatch
-      - status_monitoring
-      - recovery_management
-      - user_communication
-    tools:
-      - telegram_send_message
-      - telegram_send_media
-      - telegram_inline_keyboard
-      - task_queue
-    allowed_bots: ["coder", "researcher", "qa"]
-    max_concurrent_tasks: 5
-    timeout_seconds: 3600
-    max_retries: 3
-    can_dispatch_to: ["coder", "researcher", "qa"]
-    can_receive_from: []  # Chỉ nhận từ user
+### AGENT.md File Locations
+Mỗi agent có file `AGENT.md` trong thư mục workspace của mình:
 
-  coder:
-    role: worker
-    description: "Viết code, refactor, debug, implement features"
-    skills:
-      - code_generation
-      - code_review
-      - debugging
-      - refactoring
-    tools:
-      - bash
-      - read_file
-      - write_file
-      - edit_file
-      - grep
-      - glob
-    allowed_bots: ["boss"]
-    max_concurrent_tasks: 2
-    timeout_seconds: 7200
-    max_retries: 2
-    can_dispatch_to: []
-    can_receive_from: ["boss"]
-    approved_directories: ["D:\\autobot\\coder_agent"]
-    file_patterns: ["*.py", "*.ts", "*.js", "*.md"]
+| Agent | File Location |
+|-------|---------------|
+| Boss | `D:\autobot\boss_agent\AGENT.md` |
+| Coder | `D:\autobot\coder_agent\AGENT.md` |
+| Researcher | `D:\autobot\researcher_agent\AGENT.md` |
+| QA | `D:\autobot\qa_agent\AGENT.md` |
 
-  researcher:
-    role: worker
-    description: "Nghiên cứu domain, tìm patterns, best practices, alternatives"
-    skills:
-      - web_research
-      - codebase_analysis
-      - architecture_review
-      - documentation
-    tools:
-      - web_search
-      - web_fetch
-      - read_file
-      - write_file
-    allowed_bots: ["boss"]
-    max_concurrent_tasks: 3
-    timeout_seconds: 1800
-    max_retries: 2
-    can_dispatch_to: []
-    can_receive_from: ["boss"]
-    approved_directories: ["D:\\autobot\\researcher_agent"]
+### AGENT.md Format Example (Boss)
+```markdown
+---
+agent_id: boss
+role: coordinator
+description: "Điều phối task, phân công worker, monitor status, recovery, báo cáo user"
+skills:
+  - task_dispatch
+  - status_monitoring
+  - recovery_management
+  - user_communication
+tools:
+  - telegram_send_message
+  - telegram_send_media
+  - telegram_inline_keyboard
+  - task_queue
+allowed_bots: ["coder", "researcher", "qa"]
+max_concurrent_tasks: 5
+timeout_seconds: 3600
+max_retries: 3
+can_dispatch_to: ["coder", "researcher", "qa"]
+can_receive_from: []
+---
 
-  qa:
-    role: worker
-    description: "Viết test, chạy test, báo cáo coverage, phát hiện bugs"
-    skills:
-      - unit_testing
-      - integration_testing
-      - test_coverage
-      - bug_detection
-    tools:
-      - bash
-      - read_file
-      - write_file
-      - grep
-      - glob
-      - pytest
-    allowed_bots: ["boss"]
-    max_concurrent_tasks: 2
-    timeout_seconds: 1800
-    max_retries: 2
-    can_dispatch_to: []
-    can_receive_from: ["boss"]
-    approved_directories: ["D:\\autobot\\qa_agent"]
+# Boss Agent
+
+Điều phối task giữa user và worker agents.
 ```
+
+### Agent Profile Loading Flow
+1. **Service startup:** Load `config/agent-profiles.yaml` → parse tất cả agent definitions → build global agent registry `Dict[str, AgentProfile]`
+2. **Per-agent setup:** Với mỗi agent, load `{approved_directory}/AGENT.md` → parse frontmatter → inject nội dung vào system prompt của agent đó
+3. **Validation:** Cross-check `config/agent-profiles.yaml` với từng `AGENT.md` — nếu mismatch → warning log, dùng central config làm authoritative
+4. **Health check:** Boss ping mỗi worker để verify alive → update registry status
+5. **Runtime:** Agent registry available cho toàn bộ system. Boss lookup worker skills từ registry. Workers tự biết giới hạn từ system prompt (đã inject sẵn).
 
 ### Task Message Format (JSON trong Telegram message)
 ```json
