@@ -15,6 +15,7 @@ from claude_agent_sdk import (
     CLIConnectionError,
     CLIJSONDecodeError,
     CLINotFoundError,
+    HookMatcher,
     Message,
     PermissionResultAllow,
     PermissionResultDeny,
@@ -628,23 +629,26 @@ class ClaudeSDKManager:
                     make_ask_user_hook,
                 )
 
-                tg_ctx = TelegramContext(
-                    bot=telegram_context.bot,
-                    chat_id=telegram_context.chat_id,
-                    user_id=telegram_context.user_id,
-                    thread_id=telegram_context.thread_id,
-                )
-                options.hooks = [
-                    {
-                        "matcher": "AskUserQuestion",
-                        "hooks": [
-                            {
-                                "type": "preTool",
-                                "callback": make_ask_user_hook(tg_ctx),
-                            }
-                        ],
-                    }
-                ]
+                # telegram_context comes in as a dict from the orchestrator
+                if isinstance(telegram_context, dict):
+                    tg_ctx = TelegramContext(
+                        bot=telegram_context.get("bot"),
+                        chat_id=telegram_context.get("chat_id"),
+                        user_id=telegram_context.get("user_id"),
+                        thread_id=telegram_context.get("thread_id"),
+                    )
+                else:
+                    tg_ctx = telegram_context
+
+                ask_hook = make_ask_user_hook(tg_ctx)
+                options.hooks = {
+                    "PreToolUse": [
+                        HookMatcher(
+                            matcher="AskUserQuestion",
+                            hooks=[ask_hook],
+                        )
+                    ],
+                }
                 logger.info("AskUserQuestion hook registered for Telegram")
 
             # Wire can_use_tool callback for preventive tool validation
@@ -751,6 +755,23 @@ class ClaudeSDKManager:
                         # hook outputs, tool results). Let the stream exhaust
                         # naturally when the CLI process exits on its own.
                 finally:
+                    # Cancel any pending questions on session end
+                    if telegram_context is not None:
+                        from ..bot.features.interactive_questions import cancel_pending
+
+                        if isinstance(telegram_context, dict):
+                            cancel_pending(
+                                telegram_context.get("user_id"),
+                                telegram_context.get("chat_id"),
+                            )
+                        else:
+                            cancel_pending(
+                                telegram_context.user_id,
+                                telegram_context.chat_id,
+                            )
+
+                    if call_id is not None:
+                        self._active_pids.pop(call_id, None)
                     logger.info(
                         "CLI process disconnecting",
                         cli_start_count=self._cli_start_count,
