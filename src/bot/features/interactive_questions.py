@@ -314,3 +314,37 @@ async def askq_other_text(
     answer = update.message.text or ""
     resolve_pending(user_id, chat_id, answer)
     raise ApplicationHandlerStop()
+
+
+async def askq_catch_all(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Catch typed text when there's a pending question (no "Other" clicked).
+
+    Runs at group 1 (before askq_other_text at group 5 and agentic_text at
+    group 10). If there's a pending question for this user, treat the typed
+    text as the answer and stop further processing.
+    """
+    if update.message is None:
+        return
+
+    user_id = update.message.from_user.id if update.message.from_user else 0
+    chat_id = update.message.chat.id
+
+    pq = get_pending(user_id, chat_id)
+    if pq is None:
+        return
+
+    # Don't steal the message if user already clicked "Other..." — let
+    # askq_other_text handle it.
+    if pq.awaiting_other:
+        return
+
+    answer = update.message.text or ""
+    logger.info(
+        "askq_catch_all: typed text used as answer",
+        user_id=user_id,
+        answer=answer[:100],
+    )
+    resolve_pending(user_id, chat_id, answer)
+    raise ApplicationHandlerStop()

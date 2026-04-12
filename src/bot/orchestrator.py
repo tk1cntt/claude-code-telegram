@@ -411,16 +411,21 @@ class MessageOrchestrator:
         )
 
         # AskUserQuestion interactive callbacks (PreToolUse hook approach)
-        from .features.interactive_questions import askq_callback, askq_other_text
+        from .features.interactive_questions import askq_callback, askq_catch_all, askq_other_text
 
-        logger.info(
-            "Registering AskUserQuestion handlers",
-            callback_pattern=r"^askq:",
-            other_text_group=5,
-        )
         app.add_handler(
             CallbackQueryHandler(askq_callback, pattern=r"^askq:"),
             group=0,
+        )
+
+        # Catch typed text when there's a pending question — resolves the
+        # Future so the hook can continue. Runs before agentic_text (group 10).
+        app.add_handler(
+            MessageHandler(
+                filters.TEXT & ~filters.COMMAND,
+                askq_catch_all,
+            ),
+            group=1,
         )
 
         # "Other..." free-text capture — runs before agentic_text (group 10).
@@ -437,6 +442,7 @@ class MessageOrchestrator:
         logger.info(
             "AskUserQuestion handlers registered",
             askq_callback=askq_callback.__name__,
+            askq_catch_all=askq_catch_all.__name__,
             askq_other_text=askq_other_text.__name__,
         )
 
