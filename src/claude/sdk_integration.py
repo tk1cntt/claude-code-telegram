@@ -294,15 +294,26 @@ def _make_can_use_tool_callback(
     """
     _FILE_TOOLS = {"Write", "Edit", "Read", "create_file", "edit_file", "read_file"}
     _BASH_TOOLS = {"Bash", "bash", "shell"}
-    _INTERACTIVE_TOOLS = {"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
 
     async def can_use_tool(
         tool_name: str,
         tool_input: Dict[str, Any],
         context: ToolPermissionContext,
     ) -> Any:
-        # Allow interactive tools — they're handled by stream interception
-        if tool_name in _INTERACTIVE_TOOLS:
+        # AskUserQuestion MUST be denied at SDK level — the SDK executes it
+        # natively and blocks waiting for terminal input. Since we run without
+        # a terminal, the CLI hangs forever. Instead, we deny with
+        # interrupt=True so the SDK doesn't block. The stream handler
+        # (message.py) detects the ToolUseBlock, sends an inline keyboard,
+        # and fires the interrupt_event to cleanly cancel the run.
+        # The bot then waits for the user's answer and resumes the session.
+        # EnterPlanMode/ExitPlanMode are safe to allow (no blocking).
+        if tool_name == "AskUserQuestion":
+            return PermissionResultDeny(
+                message="AskUserQuestion is handled by the bot UI",
+                interrupt=True,
+            )
+        if tool_name in ("EnterPlanMode", "ExitPlanMode"):
             return PermissionResultAllow()
 
         # File path validation
