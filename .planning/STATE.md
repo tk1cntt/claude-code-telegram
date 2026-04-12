@@ -4,14 +4,14 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 09 completed
-last_updated: "2026-04-12T02:54:05.908Z"
-last_activity: 2026-04-12 -- Phase 01 planning complete
+last_updated: "2026-04-12T10:28:00.000Z"
+last_activity: 2026-04-12 -- Phase 01 Boss Coordinator completed (3/3 plans)
 progress:
   total_phases: 6
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 3
-  completed_plans: 0
-  percent: 0
+  completed_plans: 3
+  percent: 17
 ---
 
 # Project State
@@ -21,22 +21,22 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 10 — botmanager-shared-infrastructure-commands
+**Current focus:** Phase 2 — Worker Protocol
 
 ## Current Position
 
-Phase: 10
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-04-12 -- Phase 01 planning complete
+Phase: 1 (complete)
+Plan: Not started (Phase 2 next)
+Status: Ready to execute Phase 2
+Last activity: 2026-04-12 -- Phase 01 completed: Boss Coordinator
 
-Progress: [███░░░░░░░░░░░░░░░] 17%
+Progress: [██░░░░░░░░░░░░░░░░] 17%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 12
+- Total plans completed: 3 (Phase 1)
 - Average duration: ~8 min
 - Total execution time: ~1 hours
 
@@ -44,21 +44,16 @@ Progress: [███░░░░░░░░░░░░░░░] 17%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1. SDK Config Fixes | 2/2 | ✅ | ~3 min |
-| 2. Streaming Core | 0/4 | - | - |
-| 3. Interactive UX | 0/2 | - | - |
-| 4. Reliability | 0/2 | - | - |
-| 5. Plan/Act Mode + Interrupt | 0/4 | - | - |
-| 6. Hooks + Custom Tools | 0/4 | - | - |
-| 7. Auth Flow + Agentic Parity | 0/3 | - | - |
-| 8. Multi-Bot Config Layer | 3/3 | ✅ | ~5 min |
-| 9. Storage Multi-Tenancy | 3/3 | ✅ | ~10 min |
-| 10 | 5 | - | - |
+| 1. Boss Coordinator | 3/3 | ✅ Complete | ~8 min |
+| 2. Worker Protocol | 0/0 | -- | -- |
+| 3. Status Reporting | 0/0 | -- | -- |
+| 4. Recovery System | 0/0 | -- | -- |
+| 5. Skill Routing | 0/0 | -- | -- |
+| 6. Audit + Observability | 0/0 | -- | -- |
 
 **Recent Trend:**
 
-- Phase 08: 3 plans, all completed
-- Phase 09: 3 plans, all completed (50/50 tests pass)
+- Phase 01: 3 plans, all completed (task queue, task dispatch, timeout enforcement)
 - Trend: on track
 
 ## Accumulated Context
@@ -80,6 +75,13 @@ Progress: [███░░░░░░░░░░░░░░░] 17%
 - [Phase 09]: All repository methods accept `bot_id: str = "default"` for backward compat
 - [Phase 09]: SessionManager thin orchestration layer, no auto-injection of bot_id
 - [Phase 09]: 19 isolation tests (real SQLite), 50/50 total storage tests pass
+- [Phase 01]: Agent profiles loaded from `config/agent-profiles.yaml` with `AgentProfile` dataclass and `AgentRegistry`
+- [Phase 01]: Task queue uses `asyncio.PriorityQueue` with bounded size (100), description max 4096 chars
+- [Phase 01]: TaskPriority uses int class (not IntEnum) to avoid comparison pitfalls
+- [Phase 01]: Task dispatcher rate limited at 1 req/sec (T-01-09), skill-based selection with fallback
+- [Phase 01]: `worker_chat_id` required in task metadata (Phase 1 workaround — Phase 2 adds worker registration)
+- [Phase 01]: No retry on failure — retry is Phase 4
+- [Phase 01]: Timeout uses `asyncio.create_task` (not `asyncio.wait_for`) to avoid blocking dispatch loop
 
 ### Pending Todos
 
@@ -94,9 +96,10 @@ None yet.
 - **False "Task completed"**: Reports ✅ even when tools produced no output — Claude hallucinates success (#172) (Phase 4 plan 04-02)
 - **max_buffer_size missing**: No buffer size limit in ClaudeAgentOptions — risk of overflow on large sessions (Phase 1 plan 01-01)
 - **max_budget_usd=0 blocking**: When config has no max_cost_per_request, SDK gets budget=0 which blocks ALL spending (Phase 1 plan 01-02)
+- **Phase 2 prerequisite**: Workers need `worker_chat_id` to receive tasks — Phase 2 will add worker registration to populate this automatically
 
 ## Session Continuity
 
-Last session: 2026-04-10T16:15:00.000Z
-Stopped at: Phase 09 completed
-Resume file: .planning/phases/09-storage-multi-tenancy/09-03-SUMMARY.md
+Last session: 2026-04-12T10:28:00.000Z
+Stopped at: Phase 01 completed
+Resume file: .planning/phases/01-boss-coordinator/01-03-SUMMARY.md

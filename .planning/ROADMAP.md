@@ -113,29 +113,29 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 ? 2 ? 3 ? 4 ? 5 ? 6
+Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Boss Coordinator | 0/3 | ? Planned | — |
-| 2. Worker Protocol | 0/0 | ? Pending | — |
-| 3. Status Reporting | 0/0 | ? Pending | — |
-| 4. Recovery System | 0/0 | ? Pending | — |
-| 5. Skill Routing | 0/0 | ? Pending | — |
-| 6. Audit + Observability | 0/0 | ? Pending | — |
+| 1. Boss Coordinator | 3/3 | Complete | 2026-04-12 |
+| 2. Worker Protocol | 0/0 | Pending | -- |
+| 3. Status Reporting | 0/0 | Pending | -- |
+| 4. Recovery System | 0/0 | Pending | -- |
+| 5. Skill Routing | 0/0 | Pending | -- |
+| 6. Audit + Observability | 0/0 | Pending | -- |
 
 ## Coverage validation
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| REQ-01: Task dispatch via Telegram API | Phase 1 | Pending |
+| REQ-01: Task dispatch via Telegram API | Phase 1 | Complete |
 | REQ-02: Worker isolation + roles | Phase 2 | Pending |
 | REQ-03: Real-time status | Phase 3 | Pending |
 | REQ-04: Recovery mechanism | Phase 4 | Pending |
-| REQ-05: Task queue + priority | Phase 1 | Pending |
+| REQ-05: Task queue + priority | Phase 1 | Complete |
 | REQ-06: Agent lifecycle | Phase 2 | Pending |
 | REQ-07: Structured results | Phase 2 | Pending |
-| REQ-08: Timeout handling | Phase 1 | Pending |
+| REQ-08: Timeout handling | Phase 1 | Complete |
 | REQ-09: Skill routing | Phase 5 | Pending |
 | REQ-10: Audit log | Phase 6 | Pending |
 
