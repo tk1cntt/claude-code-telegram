@@ -1,0 +1,92 @@
+# Central agent profile configuration
+# Defines roles, skills, tools, and permissions for all agents.
+# Loaded once at startup — no runtime reloading.
+# Authoritative source; AGENT.md files must match.
+
+agents:
+  boss:
+    role: coordinator
+    description: "Điều phối task, phân công worker, monitor status, recovery, báo cáo user"
+    skills:
+      - task_dispatch
+      - status_monitoring
+      - recovery_management
+      - user_communication
+    tools:
+      - telegram_send_message
+      - telegram_send_media
+      - telegram_inline_keyboard
+      - task_queue
+    allowed_bots: ["coder", "researcher", "qa"]
+    max_concurrent_tasks: 5
+    timeout_seconds: 3600
+    max_retries: 3
+    can_dispatch_to: ["coder", "researcher", "qa"]
+    can_receive_from: []
+
+  coder:
+    role: worker
+    description: "Viết code, refactor, debug, implement features"
+    skills:
+      - code_generation
+      - code_review
+      - debugging
+      - refactoring
+    tools:
+      - bash
+      - read_file
+      - write_file
+      - edit_file
+      - grep
+      - glob
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 2
+    timeout_seconds: 7200
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\coder_agent"
+
+  researcher:
+    role: worker
+    description: "Nghiên cứu domain, tìm patterns, best practices, alternatives"
+    skills:
+      - web_research
+      - codebase_analysis
+      - architecture_review
+      - documentation
+    tools:
+      - web_search
+      - web_fetch
+      - read_file
+      - write_file
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 3
+    timeout_seconds: 1800
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\researcher_agent"
+
+  qa:
+    role: worker
+    description: "Viết test, chạy test, báo cáo coverage, phát hiện bugs"
+    skills:
+      - unit_testing
+      - integration_testing
+      - test_coverage
+      - bug_detection
+    tools:
+      - bash
+      - read_file
+      - write_file
+      - grep
+      - glob
+      - pytest
+    allowed_bots: ["boss"]
+    max_concurrent_tasks: 2
+    timeout_seconds: 1800
+    max_retries: 2
+    can_dispatch_to: []
+    can_receive_from: ["boss"]
+    approved_directory: "D:\\autobot\\qa_agent"
