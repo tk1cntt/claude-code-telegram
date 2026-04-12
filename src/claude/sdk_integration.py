@@ -351,6 +351,9 @@ def _make_can_use_tool_callback(
 class ClaudeSDKManager:
     """Manage Claude Code SDK integration."""
 
+    # Class-level counter tracking ALL CLI starts across all instances (multi-bot aware)
+    _global_cli_start_count: int = 0
+
     def __init__(
         self,
         config: Settings,
@@ -359,6 +362,9 @@ class ClaudeSDKManager:
         """Initialize SDK manager with configuration."""
         self.config = config
         self.security_validator = security_validator
+
+        # Per-instance counter for this manager (typically 1:1 with bot)
+        self._cli_start_count: int = 0
 
         # Set up environment for Claude Code SDK if API key is provided
         # If no API key is provided, the SDK will use existing CLI authentication
@@ -458,6 +464,15 @@ class ClaudeSDKManager:
                 only thinks and plans (no Bash, Write, Edit, etc.).
         """
         start_time = asyncio.get_event_loop().time()
+
+        # Increment CLI start counters
+        self._cli_start_count += 1
+        ClaudeSDKManager._global_cli_start_count += 1
+        logger.info(
+            "CLI start tracked",
+            instance_count=self._cli_start_count,
+            global_count=ClaudeSDKManager._global_cli_start_count,
+        )
 
         logger.info(
             "Starting Claude SDK command",
@@ -593,8 +608,16 @@ class ClaudeSDKManager:
 
             async def _run_client() -> None:
                 client = ClaudeSDKClient(options)
+                logger.info(
+                    "CLI process starting",
+                    cwd=str(working_directory),
+                    session_id=session_id,
+                    cli_start_count=self._cli_start_count,
+                    global_cli_count=ClaudeSDKManager._global_cli_start_count,
+                )
                 try:
                     await client.connect()
+                    logger.info("CLI process connected")
 
                     if images:
                         content_blocks: List[Dict[str, Any]] = []
@@ -655,6 +678,11 @@ class ClaudeSDKManager:
                                     error_type=type(callback_error).__name__,
                                 )
                 finally:
+                    logger.info(
+                        "CLI process disconnecting",
+                        cli_start_count=self._cli_start_count,
+                        messages_collected=len(messages),
+                    )
                     await client.disconnect()
 
             # Execute with timeout and retry, racing against optional interrupt

@@ -857,3 +857,22 @@ class AnalyticsRepository:
                 "tool_stats": tool_stats,
                 "daily_activity": daily_activity,
             }
+
+    async def get_session_count(self, bot_id: str = "default") -> int:
+        """Get total session count for a bot."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                "SELECT COUNT(*) FROM sessions WHERE bot_id = ?",
+                (bot_id,),
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
+    async def get_session_count_per_bot(self) -> Dict[str, int]:
+        """Get session count grouped by bot_id."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                "SELECT bot_id, COUNT(*) as cnt FROM sessions GROUP BY bot_id"
+            )
+            rows = await cursor.fetchall()
+            return {row[0]: row[1] for row in rows}

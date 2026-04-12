@@ -861,6 +861,41 @@ async def show_projects(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         logger.error("Error in show_projects command", error=str(e))
 
 
+async def list_bots_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /list_bots command — show bot health in classic mode."""
+    user_id = update.effective_user.id
+    bot_id = context.bot_data.get("bot_id", "default")
+    audit_logger: Optional[AuditLogger] = context.bot_data.get("audit_logger")
+
+    bot_manager = context.bot_data.get("bot_manager")
+    if not bot_manager:
+        await update.message.reply_text(
+            "Single-bot mode — only one bot configured."
+        )
+        if audit_logger:
+            await audit_logger.log_command(
+                user_id=user_id,
+                command="list_bots",
+                args=[],
+                success=True,
+            )
+        return
+
+    summary = bot_manager.get_health_summary()
+    await update.message.reply_text(
+        f"<b>Bot Status</b>\n\n{escape_html(summary)}",
+        parse_mode="HTML",
+    )
+
+    if audit_logger:
+        await audit_logger.log_command(
+            user_id=user_id,
+            command="list_bots",
+            args=[],
+            success=True,
+        )
+
+
 async def session_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /status command."""
     user_id = update.effective_user.id
