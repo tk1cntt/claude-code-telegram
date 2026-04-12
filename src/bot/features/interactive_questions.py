@@ -233,8 +233,11 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     data = query.data or ""
+    logger.info("askq_callback received", data=data)
+
     parts = data.split(":")
     if len(parts) != 3 or parts[0] != "askq":
+        logger.debug("askq_callback: pattern mismatch", data=data)
         return
 
     _prefix, q_idx_str, action = parts
@@ -242,9 +245,11 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     user_id = query.from_user.id if query.from_user else 0
     chat_id = query.message.chat.id if query.message else 0
+    logger.info("askq_callback lookup", user_id=user_id, chat_id=chat_id)
     pq = get_pending(user_id, chat_id)
 
     if pq is None:
+        logger.warning("askq_callback: no pending question", user_id=user_id, chat_id=chat_id)
         await query.answer("Question expired.", show_alert=True)
         return
 
