@@ -352,7 +352,7 @@ class MessageOrchestrator:
         # Text messages -> Claude
         app.add_handler(
             MessageHandler(
-                filters.TEXT & ~filters.COMMAND,
+                filters.TEXT & ~filters.COMMAND & ~filters.ChatType.GROUPS,
                 self._inject_deps(self.agentic_text),
             ),
             group=10,
@@ -1640,6 +1640,24 @@ class MessageOrchestrator:
         Replies are always quoted to the original mention message.
         """
         user_id = update.effective_user.id
+        chat_id = update.effective_chat.id
+
+        # Use effective_message to handle both new and edited messages
+        msg = update.effective_message
+        if msg is None:
+            logger.debug("No effective_message in group update", user_id=user_id)
+            return
+
+        # Gate: check allowed_groups (None = allow all)
+        if self.settings.allowed_groups is not None:
+            if chat_id not in self.settings.allowed_groups:
+                logger.info(
+                    "Bot not allowed in group",
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    allowed_groups=self.settings.allowed_groups,
+                )
+                return  # Silent ignore — don't leak bot presence
 
         # Gate: check allowed_group_users (None = allow all)
         if self.settings.allowed_group_users is not None:
@@ -1648,7 +1666,7 @@ class MessageOrchestrator:
                 return  # Silent ignore — don't leak bot presence
 
         # Strip @botname prefix from message (case-insensitive, handles comma)
-        text = update.message.text
+        text = msg.text
         bot_username = self.settings.telegram_bot_username
         text = re.sub(
             rf'@{re.escape(bot_username)}\s*,?\s*',
@@ -1658,13 +1676,13 @@ class MessageOrchestrator:
         ).strip()
 
         if not text:
-            await update.message.reply_text(
+            await msg.reply_text(
                 "Hi! What can I help you with?",
-                reply_to_message_id=update.message.message_id,
+                reply_to_message_id=msg.message_id,
             )
             return
 
-        chat = update.message.chat
+        chat = msg.chat
         logger.info(
             "Group mention",
             user_id=user_id,
@@ -1677,9 +1695,9 @@ class MessageOrchestrator:
         if rate_limiter:
             allowed, limit_message = await rate_limiter.check_rate_limit(user_id, 0.001)
             if not allowed:
-                await update.message.reply_text(
+                await msg.reply_text(
                     f"⏱️ {limit_message}",
-                    reply_to_message_id=update.message.message_id,
+                    reply_to_message_id=msg.message_id,
                 )
                 return
 
@@ -1690,10 +1708,10 @@ class MessageOrchestrator:
         stop_kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("Stop", callback_data=f"stop:{user_id}")]]
         )
-        progress_msg = await update.message.reply_text(
+        progress_msg = await msg.reply_text(
             "Working...",
             reply_markup=stop_kb,
-            reply_to_message_id=update.message.message_id,
+            reply_to_message_id=msg.message_id,
         )
 
         # Register active request for stop callback

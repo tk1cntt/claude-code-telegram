@@ -247,13 +247,14 @@ class ClaudeCodeBot:
             logger.warning("Bot is already running")
             return
 
-        await self.initialize()
-
         logger.info(
             "Starting bot", mode="webhook" if self.settings.webhook_url else "polling"
         )
 
         try:
+            # Initialize first (idempotent — safe if already called)
+            await self.initialize()
+
             self.is_running = True
 
             if self.settings.webhook_url:
@@ -267,15 +268,18 @@ class ClaudeCodeBot:
                     allowed_updates=Update.ALL_TYPES,
                 )
             else:
-                # Polling mode - initialize and start polling manually
-                await self.app.initialize()
+                # Polling mode — manually orchestrate lifecycle for multi-bot
+                # compatibility (each bot is a separate asyncio.Task, not a
+                # top-level run_until_complete call).
+                # 1. app.initialize() already called above
+                # 2. Start the app (update fetcher, job queue, persistence)
                 await self.app.start()
+                # 3. Start polling (async, starts background tasks then returns)
                 await self.app.updater.start_polling(
                     allowed_updates=Update.ALL_TYPES,
                     drop_pending_updates=True,
                 )
-
-                # Keep running until manually stopped
+                # 4. Keep alive until stop() sets is_running = False
                 while self.is_running:
                     await asyncio.sleep(1)
         except Exception as e:
