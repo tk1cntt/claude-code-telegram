@@ -39,15 +39,32 @@ class StopAwareUpdateProcessor(BaseUpdateProcessor):
 
     @classmethod
     def _is_priority_callback(cls, update: object) -> bool:
-        """Return True if the update is a priority callback query."""
+        """Return True if the update is a priority callback query,
+        or a text message when there's a pending interactive question."""
         if not isinstance(update, Update):
             return False
+
+        # Priority 1: callback queries with specific prefixes
         cb = update.callback_query
-        return (
-            cb is not None
-            and cb.data is not None
-            and cb.data.startswith(cls._PRIORITY_PREFIXES)
-        )
+        if cb is not None and cb.data is not None:
+            if cb.data.startswith(cls._PRIORITY_PREFIXES):
+                return True
+
+        # Priority 2: text messages when there's a pending interactive
+        # question (AskUserQuestion). This prevents deadlock: the hook
+        # awaits a Future on the sequential-lock-holding handler, but
+        # the Future can only be resolved by processing the text message.
+        if update.message is not None and update.message.text:
+            try:
+                from src.bot.features.interactive_questions import get_pending
+                user_id = update.message.from_user.id if update.message.from_user else 0
+                chat_id = update.message.chat.id
+                if get_pending(user_id, chat_id) is not None:
+                    return True
+            except Exception:
+                pass
+
+        return False
 
     async def do_process_update(
         self,

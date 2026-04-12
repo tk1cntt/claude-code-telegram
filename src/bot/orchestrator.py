@@ -439,13 +439,6 @@ class MessageOrchestrator:
             group=5,
         )
 
-        logger.info(
-            "AskUserQuestion handlers registered",
-            askq_callback=askq_callback.__name__,
-            askq_catch_all=askq_catch_all.__name__,
-            askq_other_text=askq_other_text.__name__,
-        )
-
         # Only cd: callbacks (for project selection), scoped by pattern
         app.add_handler(
             CallbackQueryHandler(

@@ -483,7 +483,6 @@ async def handle_text_message(
                 plan_mode=plan_mode,
                 telegram_context=tg_ctx,
             )
-            logger.info("run_command returned", user_id=user_id, response_type=type(claude_response).__name__)
 
             # New session created successfully — clear the one-shot flag
             if force_new:
@@ -527,22 +526,16 @@ async def handle_text_message(
             ]
 
         # Cancel heartbeat and delete progress message
-        logger.info("[FLOW:01] Cancelling heartbeat", user_id=user_id)
         heartbeat_task.cancel()
         try:
             await heartbeat_task
         except asyncio.CancelledError:
             pass
-        logger.info("[FLOW:02] Heartbeat cancelled OK", user_id=user_id)
 
-        logger.info("[FLOW:03] Deleting progress message", user_id=user_id)
         try:
             await progress_msg.delete()
-            logger.info("[FLOW:04] Progress message deleted OK", user_id=user_id)
         except Exception as e:
-            logger.warning("[FLOW:04x] Failed to delete progress message", error=str(e))
-
-        logger.info("[FLOW:05] Starting to send response", user_id=user_id, num_messages=len(formatted_messages))
+            logger.warning("Failed to delete progress message", error=str(e))
 
         # Use MCP-collected images (from send_image_to_user tool calls)
         images: list[ImageAttachment] = mcp_images
@@ -550,7 +543,6 @@ async def handle_text_message(
         # Try to combine text + images when response fits in a caption
         caption_sent = False
         if images and len(formatted_messages) == 1:
-            logger.info("[FLOW:06] Attempting photo+caption send", user_id=user_id)
             msg = formatted_messages[0]
             if msg.text and len(msg.text) <= 1024:
                 photos = [i for i in images if should_send_as_photo(i.path)]
@@ -565,8 +557,7 @@ async def handle_text_message(
                                     parse_mode=msg.parse_mode,
                                     reply_to_message_id=update.message.message_id,
                                 )
-                            caption_sent = True
-                            logger.info("[FLOW:07] Photo+caption sent OK", user_id=user_id)
+                                caption_sent = True
                         else:
                             media = []
                             file_handles = []
@@ -588,20 +579,15 @@ async def handle_text_message(
                                     reply_to_message_id=update.message.message_id,
                                 )
                                 caption_sent = True
-                                logger.info("[FLOW:07] Media group sent OK", user_id=user_id)
                             finally:
                                 for fh in file_handles:
                                     fh.close()
-                    except Exception as album_err:
-                        logger.warning(
-                            "[FLOW:07x] Failed to send photo+caption", error=str(album_err)
-                        )
+                    except Exception:
+                        pass
 
         if not caption_sent:
-            logger.info("[FLOW:08] Sending text responses", user_id=user_id, num_messages=len(formatted_messages))
             # Send formatted responses (may be multiple messages)
             for i, message in enumerate(formatted_messages):
-                logger.info("[FLOW:08.%d] Sending message %d/%d", i+1, i+1, len(formatted_messages))
                 try:
                     await update.message.reply_text(
                         message.text,
@@ -611,15 +597,9 @@ async def handle_text_message(
                             update.message.message_id if i == 0 else None
                         ),
                     )
-                    logger.info("[FLOW:08.%d] Sent OK", i+1)
                     if i < len(formatted_messages) - 1:
                         await asyncio.sleep(0.5)
-                except Exception as send_err:
-                    logger.warning(
-                        "[FLOW:08.%dx] Failed to send HTML, retrying plain text",
-                        error=str(send_err),
-                        message_index=i,
-                    )
+                except Exception:
                     try:
                         await update.message.reply_text(
                             message.text,
@@ -628,16 +608,9 @@ async def handle_text_message(
                                 update.message.message_id if i == 0 else None
                             ),
                         )
-                        logger.info("[FLOW:08.%d] Plain text sent OK", i+1)
-                    except Exception as plain_err:
-                        logger.error(
-                            "[FLOW:08.%dx] Failed plain text fallback",
-                            error=str(plain_err),
-                        )
+                    except Exception:
                         await update.message.reply_text(
-                            f"Failed to deliver response "
-                            f"(Telegram error: {str(plain_err)[:150]}). "
-                            f"Please try again.",
+                            f"Failed to deliver response. Please try again.",
                             reply_to_message_id=(
                                 update.message.message_id if i == 0 else None
                             ),
@@ -645,7 +618,6 @@ async def handle_text_message(
 
             # Send images separately
             if images:
-                logger.info("[FLOW:09] Sending images separately", user_id=user_id)
                 photos = [i for i in images if should_send_as_photo(i.path)]
                 documents = [i for i in images if not should_send_as_photo(i.path)]
                 if photos:
