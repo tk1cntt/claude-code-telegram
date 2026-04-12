@@ -413,6 +413,11 @@ class MessageOrchestrator:
         # AskUserQuestion interactive callbacks (PreToolUse hook approach)
         from .features.interactive_questions import askq_callback, askq_other_text
 
+        logger.info(
+            "Registering AskUserQuestion handlers",
+            callback_pattern=r"^askq:",
+            other_text_group=5,
+        )
         app.add_handler(
             CallbackQueryHandler(askq_callback, pattern=r"^askq:"),
             group=0,

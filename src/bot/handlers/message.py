@@ -514,7 +514,7 @@ async def handle_text_message(
 
             formatter = ResponseFormatter(settings)
             formatted_messages = formatter.format_claude_response(
-                claude_response.content
+                claude_response.content if claude_response else ""
             )
 
         except Exception as e:
