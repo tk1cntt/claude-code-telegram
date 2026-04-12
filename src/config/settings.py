@@ -52,6 +52,10 @@ class Settings(BaseSettings):
         None,
         description="Telegram user IDs allowed to trigger bot in groups via @mention",
     )
+    allowed_groups: Optional[List[int]] = Field(
+        None,
+        description="Telegram group chat IDs where bots are allowed to respond",
+    )
     enable_token_auth: bool = Field(
         False, description="Enable token-based authentication"
     )
@@ -366,7 +370,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore"
     )
 
-    @field_validator("allowed_users", "allowed_group_users", "notification_chat_ids", mode="before")
+    @field_validator("allowed_users", "allowed_group_users", "allowed_groups", "notification_chat_ids", mode="before")
     @classmethod
     def parse_int_list(cls, v: Any) -> Optional[List[int]]:
         """Parse comma-separated integer lists."""

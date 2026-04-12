@@ -272,6 +272,54 @@ def create_bot_settings(
     return Settings.model_validate(values)
 
 
+def _load_global_settings_for_multi_bot(
+    env: Optional[str], config_file: Optional[Path],
+) -> Settings:
+    """Load global settings for multi-bot mode without bot-specific .env fields.
+
+    Manually loads .env while skipping TELEGRAM_BOT_TOKEN and
+    TELEGRAM_BOT_USERNAME so these required fields fall back to safe
+    dummy defaults. Per-bot tokens come exclusively from the YAML config.
+
+    This ensures multi-bot tokens come exclusively from the YAML config,
+    not from the .env file.
+    """
+    from pydantic import SecretStr
+
+    # Save and remove bot-specific env vars so pydantic-settings won't pick them up
+    saved_token = os.environ.pop("TELEGRAM_BOT_TOKEN", None)
+    saved_username = os.environ.pop("TELEGRAM_BOT_USERNAME", None)
+    try:
+        # Manually load .env but skip bot-specific lines
+        env_file = config_file or Path(".env")
+        if env_file.exists():
+            from dotenv import dotenv_values
+            dotenv_vars = dotenv_values(env_file)
+            for key, value in dotenv_vars.items():
+                key_upper = key.upper()
+                if key_upper not in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME"):
+                    if value is not None and key_upper not in os.environ:
+                        os.environ[key_upper] = value
+
+        # Build values dict with dummy bot-specific fields
+        # These will be overridden by create_bot_settings() per-bot anyway
+        values: dict[str, Any] = {
+            "telegram_bot_token": SecretStr("multi-bot-placeholder:00000"),
+            "telegram_bot_username": "multi_bot",
+            "approved_directory": Path(os.environ.get("APPROVED_DIRECTORY", ".")),
+        }
+        settings = Settings(**values)  # type: ignore[arg-type]
+        settings = _apply_environment_overrides(settings, env)
+        _validate_config(settings)
+        return settings
+    finally:
+        # Restore bot-specific env vars
+        if saved_token is not None:
+            os.environ["TELEGRAM_BOT_TOKEN"] = saved_token
+        if saved_username is not None:
+            os.environ["TELEGRAM_BOT_USERNAME"] = saved_username
+
+
 def load_all_bot_configs(
     multi_config_path: Path,
     env: Optional[str] = None,
@@ -290,14 +338,9 @@ def load_all_bot_configs(
     Raises:
         ConfigurationError: If YAML file not found or invalid
     """
-    # Temporarily clear MULTI_BOT_CONFIG to prevent infinite recursion
-    # when load_config() checks for multi-bot mode
-    prev_multi = os.environ.pop("MULTI_BOT_CONFIG", None)
-    try:
-        global_settings = load_config(env=env, config_file=config_file)
-    finally:
-        if prev_multi is not None:
-            os.environ["MULTI_BOT_CONFIG"] = prev_multi
+    # Load global settings without bot-specific .env fields (token/username
+    # come exclusively from the YAML config, not from .env)
+    global_settings = _load_global_settings_for_multi_bot(env, config_file)
 
     # Load multi-bot YAML
     multi_config = load_multi_bot_config(multi_config_path)
