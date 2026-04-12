@@ -44,8 +44,10 @@ logger = structlog.get_logger()
 
 # ─── Custom tool protocol ─────────────────────────────────────────────────
 
+
 class CustomTool(Protocol):
     """Interface for custom Telegram tools callable by Claude."""
+
     name: str
     description: str
     parameters: Dict[str, Any]
@@ -54,10 +56,13 @@ class CustomTool(Protocol):
         """Execute the tool and return result text."""
         ...
 
+
 # ─── Built-in custom tools ────────────────────────────────────────────────
+
 
 def _make_send_poll_tool(bot) -> CustomTool:
     """Create a send_poll tool that uses the Telegram Bot API."""
+
     class SendPollTool:
         name = "send_poll"
         description = "Send a poll to the current chat"
@@ -94,6 +99,7 @@ def _make_send_poll_tool(bot) -> CustomTool:
 
 def _make_pin_message_tool(bot) -> CustomTool:
     """Create a pin_message tool."""
+
     class PinMessageTool:
         name = "pin_message"
         description = "Pin a message in the current chat"
@@ -124,6 +130,7 @@ def _make_pin_message_tool(bot) -> CustomTool:
 
 def _make_unpin_message_tool(bot) -> CustomTool:
     """Create an unpin_message tool."""
+
     class UnpinMessageTool:
         name = "unpin_message"
         description = "Unpin the pinned message in the current chat"
@@ -145,6 +152,7 @@ def _make_unpin_message_tool(bot) -> CustomTool:
                 return f"❌ Failed to unpin message: {e}"
 
     return UnpinMessageTool()
+
 
 # Fallback message when Claude produces no text but did use tools.
 TASK_COMPLETED_MSG = "✅ Task completed. Tools used: {tools_summary}"
@@ -522,9 +530,21 @@ class ClaudeSDKManager:
             if plan_mode:
                 sdk_allowed_tools = None
                 sdk_disallowed_tools = [
-                    "Bash", "Write", "Edit", "create_file", "edit_file",
-                    "read_file", "Glob", "Grep", "LS", "Task", "TaskOutput",
-                    "MultiEdit", "NotebookRead", "NotebookEdit", "WebFetch",
+                    "Bash",
+                    "Write",
+                    "Edit",
+                    "create_file",
+                    "edit_file",
+                    "read_file",
+                    "Glob",
+                    "Grep",
+                    "LS",
+                    "Task",
+                    "TaskOutput",
+                    "MultiEdit",
+                    "NotebookRead",
+                    "NotebookEdit",
+                    "WebFetch",
                     "WebSearch",
                 ]
                 logger.info("Plan mode enabled — all execution tools disallowed")
@@ -554,7 +574,7 @@ class ClaudeSDKManager:
             cli_env = {
                 "API_TIMEOUT_MS": timeout_ms,
                 "BASH_DEFAULT_TIMEOUT_MS": "1800000",  # 30 min for bash commands
-                "BASH_MAX_TIMEOUT_MS": "7200000",      # 2 hours for long bash commands
+                "BASH_MAX_TIMEOUT_MS": "7200000",  # 2 hours for long bash commands
             }
 
             options = ClaudeAgentOptions(
@@ -574,7 +594,9 @@ class ClaudeSDKManager:
                 system_prompt=base_prompt,
                 setting_sources=["project"],
                 stderr=_stderr_callback,
-                max_buffer_size=10 * 1024 * 1024,  # 10MB — prevent overflow on large sessions
+                max_buffer_size=10
+                * 1024
+                * 1024,  # 10MB — prevent overflow on large sessions
                 env=cli_env,
                 permission_mode=self.config.claude_permission_mode or None,
             )
@@ -766,6 +788,12 @@ class ClaudeSDKManager:
                         "Python timeout reached but CLI still running — waiting for completion",
                         configured_timeout=timeout_val,
                     )
+                    # Cancel the interrupt watcher BEFORE awaiting run_task.
+                    # If we don't, the watcher may fire and cancel run_task while
+                    # we're waiting, causing the CLI response to be lost and
+                    # replaced with "Interrupted by user".
+                    if interrupt_watcher is not None:
+                        interrupt_watcher.cancel()
                     try:
                         await run_task
                     except asyncio.CancelledError:
@@ -827,7 +855,7 @@ class ClaudeSDKManager:
                             "Got session ID from stream event (fallback)",
                             session_id=claude_session_id,
                         )
-                        break
+                        # break
 
             # Calculate duration
             duration_ms = int((asyncio.get_event_loop().time() - start_time) * 1000)
@@ -885,11 +913,13 @@ class ClaudeSDKManager:
                 else:
                     # Tools ran but no text output — warn user to verify
                     write_tools = {
-                        "Write", "Edit", "create_file", "edit_file",
+                        "Write",
+                        "Edit",
+                        "create_file",
+                        "edit_file",
                     }
                     used_file_tools = any(
-                        n in write_tools or n == "Bash"
-                        for n in unique_tool_names
+                        n in write_tools or n == "Bash" for n in unique_tool_names
                     )
                     if used_file_tools:
                         content = (
@@ -902,9 +932,9 @@ class ClaudeSDKManager:
 
             # PostToolUse hook: log tool usage summary for notification
             if tools_used and stream_callback:
-                tool_names = list(dict.fromkeys(
-                    t.get("name", "unknown") for t in tools_used
-                ))
+                tool_names = list(
+                    dict.fromkeys(t.get("name", "unknown") for t in tools_used)
+                )
                 logger.info(
                     "PostToolUse: tools used",
                     tools=tool_names,
@@ -1049,7 +1079,9 @@ class ClaudeSDKManager:
                     update = StreamUpdate(
                         type="assistant",
                         content=("\n".join(text_parts) if text_parts else None),
-                        thinking=("\n".join(thinking_parts) if thinking_parts else None),
+                        thinking=(
+                            "\n".join(thinking_parts) if thinking_parts else None
+                        ),
                         tool_calls=tool_calls if tool_calls else None,
                     )
                     await stream_callback(update)

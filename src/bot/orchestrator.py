@@ -640,7 +640,9 @@ class MessageOrchestrator:
                         bot_info += "\n\n📊 Sessions per bot:"
                         for bid, count in session_counts.items():
                             marker = " ←" if bid == current_bot_id else ""
-                            bot_info += f"\n  <code>{escape_html(bid)}</code>: {count}{marker}"
+                            bot_info += (
+                                f"\n  <code>{escape_html(bid)}</code>: {count}{marker}"
+                            )
                 except Exception:
                     pass
         else:
@@ -722,9 +724,13 @@ class MessageOrchestrator:
                     for sf in skills:
                         # First line of file as description
                         try:
-                            first_line = sf.read_text(
-                                encoding="utf-8"
-                            ).strip().split("\n")[0].lstrip("#").strip()
+                            first_line = (
+                                sf.read_text(encoding="utf-8")
+                                .strip()
+                                .split("\n")[0]
+                                .lstrip("#")
+                                .strip()
+                            )
                         except Exception:
                             first_line = ""
                         lines.append(f"  • <code>{sf.stem}</code> — {first_line}")
@@ -799,13 +805,20 @@ class MessageOrchestrator:
         for entry in activity_log[-15:]:  # Show last 15 entries max
             kind = entry.get("kind", "tool")
             if kind == "text":
-                # Claude's intermediate reasoning/commentary
+                # Claude's intermediate reasoning/commentary/thinking
                 snippet = entry.get("detail", "")
                 if verbose_level >= 2:
-                    lines.append(f"\U0001f4ac {snippet}")
+                    # Level 2: show full multi-line reasoning (up to 300 chars)
+                    # Split lines and indent for readability
+                    reasoning_lines = snippet.split("\n")
+                    lines.append("\U0001f4ac " + "\n     ".join(reasoning_lines))
                 else:
-                    # Level 1: one short line
-                    lines.append(f"\U0001f4ac {snippet[:80]}")
+                    # Level 1: first 2 lines of reasoning
+                    reasoning_lines = snippet.split("\n")
+                    display = reasoning_lines[0][:120]
+                    if len(reasoning_lines) > 1 and reasoning_lines[1].strip():
+                        display += f"\n     {reasoning_lines[1][:100]}"
+                    lines.append(f"\U0001f4ac {display}")
             else:
                 # Tool call
                 icon = _tool_icon(entry["name"])
@@ -921,6 +934,7 @@ class MessageOrchestrator:
                     if tc_name == "AskUserQuestion":
                         if update is not None and context is not None:
                             from ..bot.handlers.message import _handle_ask_user_question
+
                             keyboard_sent = await _handle_ask_user_question(
                                 update, context, tc.get("input", {})
                             )
@@ -963,20 +977,23 @@ class MessageOrchestrator:
                         )
                         await draft_streamer.append_tool(line)
 
-            # Capture assistant text (reasoning / commentary)
+            # Capture assistant text (reasoning / commentary / thinking)
             if update_obj.type == "assistant" and update_obj.content:
                 text = update_obj.content.strip()
                 if text:
-                    first_line = text.split("\n", 1)[0].strip()
-                    if first_line:
-                        if verbose_level >= 1:
-                            tool_log.append(
-                                {"kind": "text", "detail": first_line[:120]}
-                            )
-                        if draft_streamer:
-                            await draft_streamer.append_tool(
-                                f"\U0001f4ac {first_line[:120]}"
-                            )
+                    if verbose_level == 2:
+                        full_text = text
+                        tool_log.append({"kind": "text", "detail": full_text})
+                    if verbose_level == 1:
+                        # Store full content (truncated at 300 chars) so
+                        # multi-line reasoning / thinking is visible in the
+                        # progress message instead of just the first line.
+                        full_text = text[:300]
+                        tool_log.append({"kind": "text", "detail": full_text})
+                    if draft_streamer:
+                        # Draft streaming: show first 2 lines for brevity
+                        snippet = text[:200]
+                        await draft_streamer.append_tool(f"\U0001f4ac {snippet}")
 
             # Stream text to user via draft (prefer token deltas;
             # skip full assistant messages to avoid double-appending)
@@ -1669,8 +1686,8 @@ class MessageOrchestrator:
         text = msg.text
         bot_username = self.settings.telegram_bot_username
         text = re.sub(
-            rf'@{re.escape(bot_username)}\s*,?\s*',
-            '',
+            rf"@{re.escape(bot_username)}\s*,?\s*",
+            "",
             text,
             flags=re.IGNORECASE,
         ).strip()
