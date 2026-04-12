@@ -223,6 +223,7 @@ def make_ask_user_hook(
         result = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
                 "updatedInput": {**tool_input, "answers": answers},
             }
         }
