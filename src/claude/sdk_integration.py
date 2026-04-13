@@ -586,6 +586,7 @@ class ClaudeSDKManager:
                 "API_TIMEOUT_MS": timeout_ms,
                 "BASH_DEFAULT_TIMEOUT_MS": "1800000",  # 30 min for bash commands
                 "BASH_MAX_TIMEOUT_MS": "7200000",  # 2 hours for long bash commands
+                "CLAUDECODE": "",  # Allow running inside another Claude session
             }
 
             options = ClaudeAgentOptions(
