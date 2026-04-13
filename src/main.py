@@ -376,6 +376,7 @@ async def _create_multi_bot_application(
         "audit_logger": audit_logger,
         "claude_integration": claude_integration,
         "agent_registry": agent_registry,
+        "persistent_queue": persistent_queue,
     }
 
 

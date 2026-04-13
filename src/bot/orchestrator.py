@@ -1227,6 +1227,13 @@ class MessageOrchestrator:
                 message_thread_id=self._extract_thread_id(update),
             )
 
+        # Build delegate_task PreToolUse hook for non-blocking worker delegation
+        persistent_queue = context.bot_data.get("persistent_queue")
+        agent_registry = context.bot_data.get("agent_registry")
+        delegate_hook = self._build_delegate_task_hook(
+            persistent_queue, agent_registry, chat.id
+        )
+
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
 
@@ -1253,6 +1260,7 @@ class MessageOrchestrator:
                 interrupt_event=interrupt_event,
                 plan_mode=plan_mode,
                 telegram_context=tg_ctx,
+                delegate_task_hook=delegate_hook,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -2254,3 +2262,24 @@ class MessageOrchestrator:
                 success=True,
                 bot_id=context.bot_data.get("bot_id", "default"),
             )
+
+    @staticmethod
+    def _build_delegate_task_hook(
+        persistent_queue: Any,
+        agent_registry: Any,
+        chat_id: int,
+    ) -> Optional[Any]:
+        """Build the PreToolUse hook for delegate_task tool.
+
+        Returns None if no persistent queue is available.
+        """
+        if persistent_queue is None or agent_registry is None:
+            return None
+
+        from ..claude.tools import make_delegate_task_hook
+
+        return make_delegate_task_hook(
+            persistent_queue=persistent_queue,
+            agent_registry=agent_registry,
+            boss_chat_id=chat_id,
+        )

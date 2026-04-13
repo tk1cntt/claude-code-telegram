@@ -486,6 +486,7 @@ class ClaudeSDKManager:
         images: Optional[List[Dict[str, str]]] = None,
         plan_mode: bool = False,
         telegram_context: Optional["TelegramContext"] = None,
+        delegate_task_hook: Optional[Any] = None,
     ) -> ClaudeResponse:
         """Execute Claude Code command via SDK.
 
@@ -642,15 +643,35 @@ class ClaudeSDKManager:
                     tg_ctx = telegram_context
 
                 ask_hook = make_ask_user_hook(tg_ctx)
+                pre_tool_hooks: List[Any] = [
+                    HookMatcher(
+                        matcher="AskUserQuestion",
+                        hooks=[ask_hook],
+                    )
+                ]
+                if delegate_task_hook is not None:
+                    pre_tool_hooks.append(
+                        HookMatcher(
+                            matcher="delegate_task",
+                            hooks=[delegate_task_hook],
+                        )
+                    )
+                options.hooks = {"PreToolUse": pre_tool_hooks}
+                logger.info("AskUserQuestion hook registered for Telegram")
+                if delegate_task_hook is not None:
+                    logger.info("delegate_task hook registered for non-blocking worker delegation")
+
+            # Register delegate_task hook even without telegram_context
+            if delegate_task_hook is not None and telegram_context is None:
                 options.hooks = {
                     "PreToolUse": [
                         HookMatcher(
-                            matcher="AskUserQuestion",
-                            hooks=[ask_hook],
+                            matcher="delegate_task",
+                            hooks=[delegate_task_hook],
                         )
                     ],
                 }
-                logger.info("AskUserQuestion hook registered for Telegram")
+                logger.info("delegate_task hook registered for non-blocking worker delegation")
 
             # Wire can_use_tool callback for preventive tool validation
             # Skip entirely when SAFE_MODE=off
