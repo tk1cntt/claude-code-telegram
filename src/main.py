@@ -9,6 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+# Unset CLAUDECODE so the bot can launch `claude` CLI subprocesses.
+# When running inside Claude Code, this variable prevents nested sessions.
+os.environ.pop("CLAUDECODE", None)
+
 import structlog
 
 from src import __version__
@@ -305,9 +309,9 @@ async def _create_multi_bot_application(
     result_handler = None
 
     if agent_registry is not None and len(agent_registry.get_workers()) > 0:
-        # Create PersistentQueue (uses task_queue_repository from storage)
+        # Create PersistentQueue (uses task_queue from storage)
         persistent_queue = PersistentQueue(
-            repository=storage.task_queue_repository,
+            repository=storage.task_queue,
             bot_id="boss",
         )
         await persistent_queue.initialize()
