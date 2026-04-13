@@ -26,6 +26,8 @@ import structlog
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ApplicationHandlerStop, ContextTypes
 
+from ..utils.html_format import escape_html
+
 logger = structlog.get_logger()
 
 
@@ -86,16 +88,17 @@ def cancel_pending(user_id: int, chat_id: int) -> None:
 
 
 def format_question_text(question: str, options: List[Dict[str, Any]]) -> str:
-    lines = [f"**{question}**", ""]
+    """Format question as HTML for Telegram."""
+    lines = [f"<b>{escape_html(question)}</b>", ""]
     for i, opt in enumerate(options):
         label = opt.get("label", f"Option {i + 1}")
         desc = opt.get("description", "")
         if desc:
-            lines.append(f"{i + 1}. {label} — {desc}")
+            lines.append(f"{i + 1}. {escape_html(label)} — {escape_html(desc)}")
         else:
-            lines.append(f"{i + 1}. {label}")
+            lines.append(f"{i + 1}. {escape_html(label)}")
     lines.append("")
-    lines.append("_Tap a button to answer._")
+    lines.append("<i>Tap a button to answer.</i>")
     return "\n".join(lines)
 
 
@@ -193,7 +196,7 @@ def make_ask_user_hook(
                     "chat_id": tg_ctx.chat_id,
                     "text": text,
                     "reply_markup": keyboard,
-                    "parse_mode": "Markdown",
+                    "parse_mode": "HTML",
                 }
                 if tg_ctx.thread_id is not None:
                     kwargs["message_thread_id"] = tg_ctx.thread_id
