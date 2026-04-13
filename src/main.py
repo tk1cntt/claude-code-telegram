@@ -284,10 +284,15 @@ async def _create_multi_bot_application(
     )
     event_security.register()
 
-    # Create BotManager
+    # Create BotManager with AgentRegistry for worker discovery
     from src.bot.manager import BotManager
+    from src.config.agent_profile import load_agent_profiles
 
-    bot_manager = BotManager(multi_config, global_settings, storage)
+    agent_registry = load_agent_profiles()
+
+    bot_manager = BotManager(
+        multi_config, global_settings, storage, agent_registry=agent_registry
+    )
 
     # Create a single ClaudeIntegration for the shared agent handler
     session_storage = SQLiteSessionStorage(storage.db_manager)
@@ -327,6 +332,7 @@ async def _create_multi_bot_application(
         "rate_limiter": rate_limiter,
         "audit_logger": audit_logger,
         "claude_integration": claude_integration,
+        "agent_registry": agent_registry,
     }
 
 

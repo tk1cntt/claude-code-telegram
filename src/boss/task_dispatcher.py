@@ -30,15 +30,17 @@ class TaskDispatcher:
 
     def __init__(
         self,
-        task_queue: TaskQueue,
+        task_queue: Any,  # TaskQueue or PersistentQueue
         agent_registry: AgentRegistry,
         bot_manager: Any,  # BotManager — avoid circular import
         boss_chat_id: int,
+        worker_executors: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._queue = task_queue
         self._registry = agent_registry
         self._bot_manager = bot_manager
         self._boss_chat_id = boss_chat_id
+        self._worker_executors = worker_executors or {}
         self._timeout_manager = TaskTimeoutManager(
             task_queue, on_timeout=self.handle_timeout
         )
@@ -134,6 +136,9 @@ class TaskDispatcher:
             success = await self._send_task_message(task, worker_id)
             if success:
                 self._queue.mark_active(task.task_id)
+                # Persist dispatch state if using persistent queue
+                if hasattr(self._queue, "mark_dispatched"):
+                    await self._queue.mark_dispatched(task.task_id, worker_id)
                 self._timeout_manager.start_timeout(
                     task.task_id, task.timeout_seconds
                 )
