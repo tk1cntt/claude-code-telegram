@@ -19,6 +19,7 @@ from .models import (
     MessageModel,
     ProjectThreadModel,
     SessionModel,
+    TaskQueueItemModel,
     ToolUsageModel,
     UserModel,
 )
@@ -876,3 +877,283 @@ class AnalyticsRepository:
             )
             rows = await cursor.fetchall()
             return {row[0]: row[1] for row in rows}
+
+
+class TaskQueueRepository:
+    """Task queue data access with subtask support."""
+
+    def __init__(self, db_manager: DatabaseManager):
+        """Initialize repository."""
+        self.db = db_manager
+
+    async def enqueue(self, task: TaskQueueItemModel) -> str:
+        """Insert new task into queue. Returns task id."""
+        async with self.db.get_connection() as conn:
+            result_json = (
+                json.dumps(task.result) if task.result else None
+            )
+            metadata_json = (
+                json.dumps(task.metadata) if task.metadata else None
+            )
+
+            await conn.execute(
+                """
+                INSERT INTO task_queue_items (
+                    id, bot_id, parent_task_id, subtask_order, task_type,
+                    description, skill_required, priority, status,
+                    worker_bot_id, callback_chat_id, timeout_seconds,
+                    max_retries, retry_count, source, jira_issue_key,
+                    jira_synced, result, metadata, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task.id,
+                    task.bot_id,
+                    task.parent_task_id,
+                    task.subtask_order,
+                    task.task_type,
+                    task.description,
+                    task.skill_required,
+                    task.priority,
+                    task.status,
+                    task.worker_bot_id,
+                    task.callback_chat_id,
+                    task.timeout_seconds,
+                    task.max_retries,
+                    task.retry_count,
+                    task.source,
+                    task.jira_issue_key,
+                    int(task.jira_synced),
+                    result_json,
+                    metadata_json,
+                    task.created_at or datetime.now(UTC),
+                ),
+            )
+            await conn.commit()
+
+        logger.debug(
+            "Task enqueued",
+            task_id=task.id,
+            task_type=task.task_type,
+            skill=task.skill_required,
+            priority=task.priority,
+        )
+        return task.id
+
+    async def dequeue(
+        self, worker_skill: str, bot_id: str = "default"
+    ) -> Optional[TaskQueueItemModel]:
+        """Get highest-priority pending task matching skill."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE status = 'pending' AND bot_id = ?
+                  AND (skill_required = ? OR skill_required = 'any')
+                ORDER BY priority ASC, created_at ASC
+                LIMIT 1
+                """,
+                (bot_id, worker_skill),
+            )
+            row = await cursor.fetchone()
+            return TaskQueueItemModel.from_row(row) if row else None
+
+    async def dequeue_any(self, bot_id: str = "default") -> Optional[TaskQueueItemModel]:
+        """Get highest-priority pending task regardless of skill."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE status = 'pending' AND bot_id = ?
+                ORDER BY priority ASC, created_at ASC
+                LIMIT 1
+                """,
+                (bot_id,),
+            )
+            row = await cursor.fetchone()
+            return TaskQueueItemModel.from_row(row) if row else None
+
+    async def mark_dispatched(
+        self, task_id: str, worker_id: str, bot_id: str = "default"
+    ) -> bool:
+        """Mark task as dispatched to worker."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE task_queue_items
+                SET status = 'dispatched', worker_bot_id = ?,
+                    dispatched_at = ?
+                WHERE id = ? AND bot_id = ? AND status = 'pending'
+                """,
+                (worker_id, datetime.now(UTC), task_id, bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+
+    async def mark_completed(
+        self, task_id: str, result: dict, bot_id: str = "default"
+    ) -> bool:
+        """Mark task as completed with result."""
+        result_json = json.dumps(result)
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE task_queue_items
+                SET status = 'completed', result = ?, completed_at = ?
+                WHERE id = ? AND bot_id = ? AND status = 'dispatched'
+                """,
+                (result_json, datetime.now(UTC), task_id, bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+
+    async def mark_failed(
+        self, task_id: str, bot_id: str = "default"
+    ) -> bool:
+        """Mark task as failed, increment retry count."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE task_queue_items
+                SET status = 'failed', retry_count = retry_count + 1,
+                    completed_at = ?
+                WHERE id = ? AND bot_id = ? AND status = 'dispatched'
+                """,
+                (datetime.now(UTC), task_id, bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+
+    async def get_pending_subtasks(
+        self, parent_task_id: str, bot_id: str = "default"
+    ) -> List[TaskQueueItemModel]:
+        """Get pending subtasks for a parent task."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE parent_task_id = ? AND status = 'pending'
+                  AND bot_id = ?
+                ORDER BY subtask_order ASC
+                """,
+                (parent_task_id, bot_id),
+            )
+            rows = await cursor.fetchall()
+            return [TaskQueueItemModel.from_row(row) for row in rows]
+
+    async def get_retryable_tasks(
+        self, max_retries: int = 3, bot_id: str = "default"
+    ) -> List[TaskQueueItemModel]:
+        """Get failed tasks that can be retried."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE status = 'failed' AND retry_count < ?
+                  AND bot_id = ?
+                ORDER BY priority ASC, created_at ASC
+                """,
+                (max_retries, bot_id),
+            )
+            rows = await cursor.fetchall()
+            return [TaskQueueItemModel.from_row(row) for row in rows]
+
+    async def get_task(
+        self, task_id: str, bot_id: str = "default"
+    ) -> Optional[TaskQueueItemModel]:
+        """Get single task by ID."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                "SELECT * FROM task_queue_items WHERE id = ? AND bot_id = ?",
+                (task_id, bot_id),
+            )
+            row = await cursor.fetchone()
+            return TaskQueueItemModel.from_row(row) if row else None
+
+    async def get_active_tasks(
+        self, bot_id: str = "default"
+    ) -> List[TaskQueueItemModel]:
+        """Get all dispatched (in-flight) tasks for recovery."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE status = 'dispatched' AND bot_id = ?
+                ORDER BY dispatched_at ASC
+                """,
+                (bot_id,),
+            )
+            rows = await cursor.fetchall()
+            return [TaskQueueItemModel.from_row(row) for row in rows]
+
+    async def count_pending(self, bot_id: str = "default") -> int:
+        """Count pending tasks."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                "SELECT COUNT(*) FROM task_queue_items WHERE status = 'pending' AND bot_id = ?",
+                (bot_id,),
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
+    async def reset_to_pending(
+        self, task_id: str, bot_id: str = "default"
+    ) -> bool:
+        """Reset a dispatched task back to pending (for recovery)."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE task_queue_items
+                SET status = 'pending', worker_bot_id = NULL,
+                    dispatched_at = NULL
+                WHERE id = ? AND bot_id = ? AND status = 'dispatched'
+                """,
+                (task_id, bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+
+    async def reset_all_dispatched_to_pending(
+        self, bot_id: str = "default"
+    ) -> int:
+        """Reset all dispatched tasks to pending (crash recovery)."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                UPDATE task_queue_items
+                SET status = 'pending', worker_bot_id = NULL,
+                    dispatched_at = NULL
+                WHERE status = 'dispatched' AND bot_id = ?
+                """,
+                (bot_id,),
+            )
+            await conn.commit()
+            return cursor.rowcount
+
+    async def mark_jira_synced(
+        self, task_id: str, bot_id: str = "default"
+    ) -> bool:
+        """Mark task as synced with Jira."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                "UPDATE task_queue_items SET jira_synced = 1 WHERE id = ? AND bot_id = ?",
+                (task_id, bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+
+    async def get_jira_unsynced(
+        self, bot_id: str = "default"
+    ) -> List[TaskQueueItemModel]:
+        """Get tasks with jira_issue_key that haven't been synced."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_queue_items
+                WHERE jira_issue_key IS NOT NULL AND jira_synced = 0
+                  AND status = 'completed' AND bot_id = ?
+                """,
+                (bot_id,),
+            )
+            rows = await cursor.fetchall()
+            return [TaskQueueItemModel.from_row(row) for row in rows]

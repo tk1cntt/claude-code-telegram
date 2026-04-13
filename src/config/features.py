@@ -87,6 +87,16 @@ class FeatureFlags:
         """Check if streaming drafts via sendMessageDraft is enabled."""
         return self.settings.enable_stream_drafts
 
+    @property
+    def jira_enabled(self) -> bool:
+        """Check if Jira Cloud integration is enabled."""
+        return (
+            self.settings.enable_jira_integration
+            and self.settings.jira_cloud_url is not None
+            and self.settings.jira_api_token is not None
+            and self.settings.jira_project_key is not None
+        )
+
     def is_feature_enabled(self, feature_name: str) -> bool:
         """Generic feature check by name."""
         feature_map = {
@@ -103,6 +113,7 @@ class FeatureFlags:
             "agentic_mode": self.agentic_mode_enabled,
             "voice_messages": self.voice_messages_enabled,
             "stream_drafts": self.stream_drafts_enabled,
+            "jira": self.jira_enabled,
         }
         return feature_map.get(feature_name, False)
 
@@ -133,4 +144,6 @@ class FeatureFlags:
             features.append("voice_messages")
         if self.stream_drafts_enabled:
             features.append("stream_drafts")
+        if self.jira_enabled:
+            features.append("jira")
         return features

@@ -56,3 +56,46 @@ class AgentResponseEvent(Event):
     source: str = "agent"
     originating_event_id: Optional[str] = None
     bot_id: str = "default"
+
+
+@dataclass
+class TaskQueuedEvent(Event):
+    """A new task has been enqueued."""
+
+    task_id: str = ""
+    task_type: str = ""
+    skill_required: str = ""
+    priority: str = "normal"
+    source: str = "telegram"
+    bot_id: str = "default"
+
+
+@dataclass
+class TaskDispatchedEvent(Event):
+    """A task has been dispatched to a worker."""
+
+    task_id: str = ""
+    worker_bot_id: str = ""
+    bot_id: str = "default"
+
+
+@dataclass
+class TaskCompletedEvent(Event):
+    """A task has completed (success or failure)."""
+
+    task_id: str = ""
+    worker_bot_id: str = ""
+    success: bool = False
+    output: str = ""
+    jira_issue_key: Optional[str] = None
+    bot_id: str = "default"
+
+
+@dataclass
+class TaskFailedEvent(Event):
+    """A task has failed."""
+
+    task_id: str = ""
+    worker_bot_id: str = ""
+    error: str = ""
+    bot_id: str = "default"

@@ -545,6 +545,54 @@ class DatabaseManager:
                 PRAGMA foreign_keys=ON;
                 """,
             ),
+            (
+                7,
+                """
+                -- Task queue with persistent storage and subtask support.
+                -- Self-referencing design: parent_task_id links to parent task.
+                -- Supports 1:N task decomposition (e.g. 1 Jira ticket → multiple worker tasks).
+
+                CREATE TABLE IF NOT EXISTS task_queue_items (
+                    id TEXT PRIMARY KEY,
+                    bot_id TEXT NOT NULL DEFAULT 'default',
+                    parent_task_id TEXT,
+                    subtask_order INTEGER DEFAULT 0,
+                    task_type TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    skill_required TEXT NOT NULL,
+                    priority INTEGER DEFAULT 2,
+                    status TEXT DEFAULT 'pending',
+                    worker_bot_id TEXT,
+                    callback_chat_id TEXT,
+                    timeout_seconds INTEGER DEFAULT 3600,
+                    max_retries INTEGER DEFAULT 3,
+                    retry_count INTEGER DEFAULT 0,
+                    source TEXT DEFAULT 'telegram',
+                    jira_issue_key TEXT,
+                    jira_synced BOOLEAN DEFAULT 0,
+                    result TEXT,
+                    metadata TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    dispatched_at TIMESTAMP,
+                    completed_at TIMESTAMP,
+                    FOREIGN KEY (parent_task_id) REFERENCES task_queue_items(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tq_status ON task_queue_items(status, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tq_priority_status
+                    ON task_queue_items(priority, status, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tq_worker
+                    ON task_queue_items(worker_bot_id, status, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tq_parent
+                    ON task_queue_items(parent_task_id, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tq_created
+                    ON task_queue_items(created_at, bot_id);
+
+                -- Webhook events: mark processed column for cleanup
+                CREATE INDEX IF NOT EXISTS idx_webhook_events_processed
+                    ON webhook_events(processed, received_at);
+                """,
+            ),
         ]
 
     async def _init_pool(self):

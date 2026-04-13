@@ -117,6 +117,10 @@ class BotManager:
         """Return ClaudeCodeBot instance or None."""
         return self._bot_instances.get(bot_id)
 
+    def get_worker_executor(self, bot_id: str) -> Optional[Any]:
+        """Return WorkerExecutor for a worker bot, or None."""
+        return self._worker_executors.get(bot_id)
+
     def get_bot_ids(self) -> List[str]:
         """Return list of registered bot IDs."""
         return list(self._bot_instances.keys())
@@ -218,8 +222,16 @@ class BotManager:
             "bot_id": bot_id,
         }
 
-        # Worker mode setup for non-boss bots
-        if bot_id != "boss":
+        # Worker mode setup for non-boss bots (flag only — actual setup after bot creation)
+        is_worker = bot_id != "boss"
+
+        # --- Create and store bot instance ---
+        bot = ClaudeCodeBot(settings, deps)
+        self._bot_instances[bot_id] = bot
+        self._update_health(bot_id, "stopped")
+
+        # Set worker_mode flag now that bot exists
+        if is_worker:
             bot.worker_mode = True
 
             # Get approved directory from agent profile
@@ -259,11 +271,6 @@ class BotManager:
                 approved_directory=approved_dir,
             )
             deps["worker_health_monitor"] = health_monitor
-
-        # --- Create and store bot instance ---
-        bot = ClaudeCodeBot(settings, deps)
-        self._bot_instances[bot_id] = bot
-        self._update_health(bot_id, "stopped")
 
         logger.info(
             "Bot instance created",

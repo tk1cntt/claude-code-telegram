@@ -317,3 +317,63 @@ class UserTokenModel:
         if not self.expires_at:
             return False
         return datetime.now(UTC) > self.expires_at
+
+
+@dataclass
+class TaskQueueItemModel:
+    """Task queue item data model with subtask support."""
+
+    id: str
+    task_type: str
+    description: str
+    skill_required: str
+    bot_id: str = "default"
+    parent_task_id: Optional[str] = None
+    subtask_order: int = 0
+    priority: int = 2
+    status: str = "pending"
+    worker_bot_id: Optional[str] = None
+    callback_chat_id: Optional[str] = None
+    timeout_seconds: int = 3600
+    max_retries: int = 3
+    retry_count: int = 0
+    source: str = "telegram"
+    jira_issue_key: Optional[str] = None
+    jira_synced: bool = False
+    result: Optional[Dict[str, Any]] = None
+    metadata: Optional[Dict[str, Any]] = None
+    created_at: Optional[datetime] = None
+    dispatched_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary."""
+        data = asdict(self)
+        for key in ["created_at", "dispatched_at", "completed_at"]:
+            if data[key]:
+                data[key] = data[key].isoformat()
+        if data["result"]:
+            data["result"] = json.dumps(data["result"])
+        if data["metadata"]:
+            data["metadata"] = json.dumps(data["metadata"])
+        return data
+
+    @classmethod
+    def from_row(cls, row: aiosqlite.Row) -> "TaskQueueItemModel":
+        """Create from database row."""
+        data = dict(row)
+
+        for field in ["created_at", "dispatched_at", "completed_at"]:
+            data[field] = _parse_datetime(data.get(field))
+
+        for field in ["result", "metadata"]:
+            val = data.get(field)
+            if val and isinstance(val, str):
+                try:
+                    data[field] = json.loads(val)
+                except (json.JSONDecodeError, TypeError):
+                    data[field] = None
+
+        data["jira_synced"] = bool(data.get("jira_synced", False))
+
+        return cls(**data)

@@ -366,6 +366,30 @@ class Settings(BaseSettings):
         ge=0.0,
     )
 
+    # Jira integration settings
+    enable_jira_integration: bool = Field(
+        False, description="Enable Jira Cloud sync for task tracking"
+    )
+    jira_cloud_url: Optional[str] = Field(
+        None,
+        description="Jira Cloud base URL (e.g. https://your-domain.atlassian.net)",
+    )
+    jira_email: Optional[str] = Field(
+        None, description="Jira account email for API authentication"
+    )
+    jira_api_token: Optional[SecretStr] = Field(
+        None, description="Jira API token"
+    )
+    jira_project_key: Optional[str] = Field(
+        None, description="Jira project key (e.g. 'BOT')"
+    )
+    jira_default_issue_type: str = Field(
+        "Task", description="Default Jira issue type for bot tasks"
+    )
+    jira_auto_create: bool = Field(
+        False, description="Automatically create Jira issue for every task"
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore"
     )

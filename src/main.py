@@ -291,8 +291,47 @@ async def _create_multi_bot_application(
     agent_registry = load_agent_profiles()
 
     bot_manager = BotManager(
-        multi_config, global_settings, storage, agent_registry=agent_registry
+        multi_config, global_settings, storage, agent_registry=agent_registry,
     )
+
+    # Boss-side components: PersistentQueue, TaskDispatcher, ResultHandler
+    # (WorkerExecutors are created per-bot inside BotManager._create_bot_instance)
+    from src.boss.persistent_queue import PersistentQueue
+    from src.boss.result_handler import ResultHandler
+    from src.boss.task_dispatcher import TaskDispatcher
+
+    persistent_queue = None
+    task_dispatcher = None
+    result_handler = None
+
+    if agent_registry is not None and len(agent_registry.get_workers()) > 0:
+        # Create PersistentQueue (uses task_queue_repository from storage)
+        persistent_queue = PersistentQueue(
+            repository=storage.task_queue_repository,
+            bot_id="boss",
+        )
+        await persistent_queue.initialize()
+
+        # Create TaskDispatcher — fetches WorkerExecutors from BotManager dynamically
+        task_dispatcher = TaskDispatcher(
+            task_queue=persistent_queue,
+            agent_registry=agent_registry,
+            bot_manager=bot_manager,
+            boss_chat_id=0,  # Set from first user message
+        )
+
+        # Create ResultHandler and subscribe to events
+        result_handler = ResultHandler(
+            task_dispatcher=task_dispatcher,
+            persistent_queue=persistent_queue,
+            event_bus=event_bus,
+        )
+        result_handler.register()
+
+        logger.info(
+            "Boss-side worker components initialized",
+            worker_count=len(agent_registry.get_workers()),
+        )
 
     # Create a single ClaudeIntegration for the shared agent handler
     session_storage = SQLiteSessionStorage(storage.db_manager)
