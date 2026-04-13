@@ -468,27 +468,19 @@ async def execute_worker_task(
 | A3 | Worker chat IDs (Boss-to-worker private chat) can be discovered at startup via `get_me()` + message exchange | Pitfall 1 | Task dispatch fails silently without known chat_id |
 | A4 | A single shared EventBus across all bot instances works correctly in the same Python process | Pitfall 2 | Events are invisible between bots — dispatch/receive broken |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Should workers be `ClaudeCodeBot` subclasses or standalone processes?**
-   - What we know: `BotManager` already creates per-bot `ClaudeCodeBot` instances with independent `ClaudeIntegration`. The architecture supports in-process workers.
-   - What's unclear: Whether running 4 bots in one process causes issues with Claude CLI sessions (each bot starts its own CLI). Memory/CPU impact.
-   - Recommendation: Start with in-process workers (simpler, uses existing BotManager). If resource issues arise, move to separate processes (out of scope for Phase 2).
+   - **RESOLVED:** In-process workers via `ClaudeCodeBot` with `worker_mode` flag. Reuses existing BotManager, ClaudeIntegration, and lifecycle management. If resource issues arise, move to separate processes (out of scope for Phase 2).
 
 2. **What is the exact `user_id` for worker task execution?**
-   - What we know: `ClaudeIntegration.run_command()` requires `user_id: int`. Workers have no real Telegram user — tasks are system-generated.
-   - What's unclear: Using `user_id=0` may conflict with real users or violate expectations in session management.
-   - Recommendation: Use a sentinel value (e.g., `-1` or `0`) consistently. Document that worker tasks are not attributed to real users.
+   - **RESOLVED:** `user_id=0`. Workers use sentinel user_id since tasks are system-generated, not from real Telegram users.
 
 3. **How does the worker distinguish task messages from regular messages?**
-   - What we know: Boss sends task messages as JSON strings. Worker needs to know which messages are tasks vs. noise.
-   - What's unclear: Could a worker receive non-task messages (e.g., from Telegram user who found the worker bot)?
-   - Recommendation: Worker only accepts messages that parse as valid JSON with `task_id` field. All other messages are silently ignored. Additionally, restrict `ALLOWED_USERS` for workers to only include the Boss bot's Telegram user ID.
+   - **RESOLVED:** Worker only accepts messages that parse as valid JSON with a `task_id` field. All other messages silently ignored. `ALLOWED_USERS` for workers restricted to Boss bot's Telegram user ID (defense in depth).
 
 4. **What happens to worker task messages if the Boss bot is temporarily down?**
-   - What we know: PersistentQueue survives restart. EventBus is in-memory.
-   - What's unclear: If Boss sends `sendMessage` but crashes before publishing `TaskDispatchedEvent`, the worker may execute the task but Boss has no record.
-   - Recommendation: Worker should verify task exists in persistent queue before executing. Add a `TaskQueueRepository.get_task()` check.
+   - **RESOLVED:** Worker verifies task exists via `TaskQueueRepository.get_task()` before executing. If Boss crashes, task remains `pending` in PersistentQueue and can be re-dispatched after crash recovery (`reset_all_dispatched_to_pending`).
 
 ## Environment Availability
 
