@@ -40,6 +40,7 @@ class ClaudeCodeBot:
         self.is_running = False
         self.feature_registry: Optional[FeatureRegistry] = None
         self.orchestrator = MessageOrchestrator(settings, dependencies)
+        self.worker_mode: bool = False
 
     async def initialize(self) -> None:
         """Initialize bot application. Idempotent — safe to call multiple times."""
@@ -158,8 +159,45 @@ class ClaudeCodeBot:
         logger.info("Bot commands set", commands=[cmd.command for cmd in commands])
 
     def _register_handlers(self) -> None:
-        """Register handlers via orchestrator (mode-aware)."""
+        """Register handlers — mode-aware (worker vs normal)."""
+        if getattr(self, "worker_mode", False):
+            self._register_worker_handlers()
+            return
         self.orchestrator.register_handlers(self.app)
+
+    def _register_worker_handlers(self) -> None:
+        """Register worker-mode handlers (health check only).
+
+        Task delivery is via direct method call from TaskDispatcher,
+        not through Telegram message handlers.
+        """
+        from .worker.health_monitor import WorkerHealthMonitor
+
+        health_monitor: Optional[WorkerHealthMonitor] = self.deps.get(
+            "worker_health_monitor"
+        )
+        if health_monitor and self.app is not None:
+            self.app.add_handler(
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    self._inject_deps(health_monitor.handle_message),
+                ),
+                group=10,
+            )
+            logger.info("Worker health monitor handler registered")
+
+    def _inject_deps(self, handler: Callable) -> Callable:
+        """Wrap a handler to inject context.bot_data before execution."""
+
+        async def wrapper(
+            update: Update, context: ContextTypes.DEFAULT_TYPE
+        ) -> None:
+            for key, value in self.deps.items():
+                context.bot_data[key] = value
+            context.bot_data["settings"] = self.settings
+            await handler(update, context)
+
+        return wrapper
 
     def _add_middleware(self) -> None:
         """Add middleware to application."""
