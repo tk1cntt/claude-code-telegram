@@ -1,10 +1,265 @@
-"""Unit tests for skill matching: keyword extraction, exact match, least-loaded, and select_worker chain."""
+"""Unit tests for skill matching: keyword extraction, exact match, least-loaded, select_worker chain, and multi-skill dispatch."""
 
 import asyncio
 from typing import Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+
+# ============================================================
+# Multi-skill dispatch tests (TaskDispatcher._dispatch_multi_skill)
+# ============================================================
+
+
+class TestDispatchMultiSkill:
+    """Tests for TaskDispatcher._dispatch_multi_skill() async method."""
+
+    def _make_dispatcher(self, mock_registry: MagicMock, mock_queue: MagicMock):
+        from src.boss.task_dispatcher import TaskDispatcher
+        return TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+    @pytest.mark.asyncio
+    async def test_multi_skill_splits_into_subtasks(self):
+        """Task 'write tests for the new API endpoint' splits into code_generation + unit_testing subtasks."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else (["qa"] if s == "unit_testing" else [])
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+        dispatcher._notify_fallback = MagicMock()
+
+        task = QueuedTask(
+            task_id="task_multi",
+            type="user_dispatch",
+            description="write tests for the new API endpoint",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+
+        assert len(enqueue_calls) >= 2
+        subtask_ids = [t.task_id for t in enqueue_calls]
+        assert any("code_generation" in sid for sid in subtask_ids)
+        assert any("unit_testing" in sid for sid in subtask_ids)
+
+    @pytest.mark.asyncio
+    async def test_subtask_has_parent_task_id(self):
+        """Each subtask has parent_task_id set to original task.task_id."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else (["qa"] if s == "unit_testing" else [])
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+        dispatcher._notify_fallback = MagicMock()
+
+        task = QueuedTask(
+            task_id="task_parent",
+            type="user_dispatch",
+            description="write tests for the API",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+
+        for subtask in enqueue_calls:
+            assert subtask.metadata.get("parent_task_id") == "task_parent"
+
+    @pytest.mark.asyncio
+    async def test_subtasks_have_sequential_order(self):
+        """Subtasks have sequential subtask_order (0, 1, 2...)."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else (["qa"] if s == "unit_testing" else [])
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+        dispatcher._notify_fallback = MagicMock()
+
+        task = QueuedTask(
+            task_id="task_order",
+            type="user_dispatch",
+            description="write tests for the API",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+
+        orders = [t.metadata.get("subtask_order") for t in enqueue_calls]
+        assert orders == list(range(len(orders)))
+
+    @pytest.mark.asyncio
+    async def test_single_skill_description_dispatches_normally(self):
+        """Task with single skill description dispatches to one worker (not split)."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.return_value = ["coder"]
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+        dispatcher._notify_fallback = MagicMock()
+
+        task = QueuedTask(
+            task_id="task_single",
+            type="code",
+            description="implement a new feature",
+            skill_required="code_generation",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+
+        # Single skill should fall through to _select_worker path (not multi-split)
+        # Since skill_required is explicit, _select_worker returns a worker
+        # _dispatch_multi_skill should NOT create subtasks for single-skill tasks
+        assert len(enqueue_calls) == 0  # No subtasks created
+
+    @pytest.mark.asyncio
+    async def test_no_matching_skills_calls_notify_fallback(self):
+        """Task with no matching skills -> _notify_fallback called."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.return_value = []
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+
+        fallback_called = False
+
+        async def capture_fallback(task: QueuedTask) -> None:
+            nonlocal fallback_called
+            fallback_called = True
+
+        dispatcher._notify_fallback = capture_fallback
+
+        task = QueuedTask(
+            task_id="task_nomatch",
+            type="general",
+            description="hello world",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+        assert fallback_called
+
+    @pytest.mark.asyncio
+    async def test_subtask_id_format(self):
+        """Subtask IDs follow format '{task_id}_sub_{skill}'."""
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else (["qa"] if s == "unit_testing" else [])
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        mock_queue = MagicMock()
+        mock_queue.active_count.return_value = 0
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = self._make_dispatcher(mock_registry, mock_queue)
+        dispatcher._notify_fallback = MagicMock()
+
+        task = QueuedTask(
+            task_id="task_fmt",
+            type="user_dispatch",
+            description="write tests for the API",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._dispatch_multi_skill(task)
+
+        for subtask in enqueue_calls:
+            assert "_sub_" in subtask.task_id
+            assert subtask.task_id.startswith("task_fmt_sub_")
 
 
 # ============================================================
