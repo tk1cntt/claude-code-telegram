@@ -691,6 +691,31 @@ class ClaudeSDKManager:
                     tools=[t.name for t in custom_tools],
                 )
 
+            # Always add delegate_task tool if hook is provided
+            if delegate_task_hook is not None:
+                from .tools.delegate import DelegateTaskTool
+                # Create a dummy tool instance just for the definition
+                # (the actual execution is handled by the PreToolUse hook)
+                class _DelegateTaskDef:
+                    name = "delegate_task"
+                    description = DelegateTaskTool.description
+                    parameters = DelegateTaskTool.parameters
+                custom_tools.append(_DelegateTaskDef())
+                logger.info("delegate_task tool definition added to custom tools")
+
+            # Pass custom tool definitions to SDK
+            if custom_tools:
+                options.tools = custom_tools
+                logger.info("Custom tools passed to SDK", tools=[t.name for t in custom_tools])
+            else:
+                logger.info("No custom tools to pass to SDK")
+
+            logger.info(
+                "SDK options summary",
+                tools_count=len(options.tools) if options.tools else 0,
+                hooks_count=len(options.hooks.get("PreToolUse", [])) if options.hooks else 0,
+            )
+
             # Resume previous session if we have a session_id
             if session_id and continue_session:
                 options.resume = session_id

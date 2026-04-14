@@ -1230,9 +1230,16 @@ class MessageOrchestrator:
         # Build delegate_task PreToolUse hook for non-blocking worker delegation
         persistent_queue = context.bot_data.get("persistent_queue")
         agent_registry = context.bot_data.get("agent_registry")
+        logger.info(
+            "delegate_task wiring check",
+            persistent_queue=persistent_queue is not None,
+            agent_registry=agent_registry is not None,
+            worker_count=len(agent_registry.get_workers()) if agent_registry else 0,
+        )
         delegate_hook = self._build_delegate_task_hook(
             persistent_queue, agent_registry, chat.id
         )
+        logger.info("delegate_hook_built", hook=delegate_hook is not None)
 
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
