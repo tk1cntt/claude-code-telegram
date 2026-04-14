@@ -593,6 +593,44 @@ class DatabaseManager:
                     ON webhook_events(processed, received_at);
                 """,
             ),
+            (
+                8,
+                """
+                -- Task status history for real-time monitoring and audit trail.
+                -- Stores periodic status snapshots from workers during task execution.
+
+                CREATE TABLE IF NOT EXISTS task_status_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    worker_bot_id TEXT NOT NULL,
+                    phase TEXT NOT NULL,
+                    tool_name TEXT DEFAULT '',
+                    files_modified TEXT,
+                    elapsed_seconds REAL DEFAULT 0.0,
+                    session_id TEXT,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    bot_id TEXT NOT NULL DEFAULT 'default'
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tsh_task_ts
+                    ON task_status_history(task_id, timestamp, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tsh_worker
+                    ON task_status_history(worker_bot_id, timestamp, bot_id);
+                CREATE INDEX IF NOT EXISTS idx_tsh_bot_created
+                    ON task_status_history(bot_id, timestamp);
+                """,
+            ),
+            (
+                9,
+                """
+                -- Session ID for Phase 4 checkpoint resume.
+                -- Stored from Claude's ResultMessage after task execution.
+
+                ALTER TABLE task_queue_items ADD COLUMN session_id TEXT;
+                CREATE INDEX IF NOT EXISTS idx_tq_session
+                    ON task_queue_items(session_id, bot_id) WHERE session_id IS NOT NULL;
+                """,
+            ),
         ]
 
     async def _init_pool(self):

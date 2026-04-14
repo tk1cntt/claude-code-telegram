@@ -486,6 +486,7 @@ class ClaudeSDKManager:
         images: Optional[List[Dict[str, str]]] = None,
         plan_mode: bool = False,
         telegram_context: Optional["TelegramContext"] = None,
+        delegate_task_hook: Optional[Any] = None,
     ) -> ClaudeResponse:
         """Execute Claude Code command via SDK.
 
@@ -586,6 +587,7 @@ class ClaudeSDKManager:
                 "API_TIMEOUT_MS": timeout_ms,
                 "BASH_DEFAULT_TIMEOUT_MS": "1800000",  # 30 min for bash commands
                 "BASH_MAX_TIMEOUT_MS": "7200000",  # 2 hours for long bash commands
+                "CLAUDECODE": "",  # Allow running inside another Claude session
             }
 
             options = ClaudeAgentOptions(
@@ -620,9 +622,12 @@ class ClaudeSDKManager:
                     mcp_config_path=str(self.config.mcp_config_path),
                 )
 
-            # Register PreToolUse hook for AskUserQuestion if we have
-            # Telegram context — intercepts the tool call and routes
-            # questions through Telegram inline keyboards.
+            # Build PreToolUse hooks list — accumulate all applicable hooks
+            # then assign once at the end. Never override a prior assignment.
+            pre_tool_hooks: List[Any] = []
+
+            # AskUserQuestion hook — intercept tool calls and route through
+            # Telegram inline keyboards when we have Telegram context.
             if telegram_context is not None and not plan_mode:
                 from ..bot.features.interactive_questions import (
                     TelegramContext,
@@ -641,15 +646,27 @@ class ClaudeSDKManager:
                     tg_ctx = telegram_context
 
                 ask_hook = make_ask_user_hook(tg_ctx)
-                options.hooks = {
-                    "PreToolUse": [
-                        HookMatcher(
-                            matcher="AskUserQuestion",
-                            hooks=[ask_hook],
-                        )
-                    ],
-                }
+                pre_tool_hooks.append(
+                    HookMatcher(
+                        matcher="AskUserQuestion",
+                        hooks=[ask_hook],
+                    )
+                )
                 logger.info("AskUserQuestion hook registered for Telegram")
+
+            # delegate_task hook — non-blocking worker delegation
+            if delegate_task_hook is not None:
+                pre_tool_hooks.append(
+                    HookMatcher(
+                        matcher="delegate_task",
+                        hooks=[delegate_task_hook],
+                    )
+                )
+                logger.info("delegate_task hook registered for non-blocking worker delegation")
+
+            # Assign hooks only if at least one was registered
+            if pre_tool_hooks:
+                options.hooks = {"PreToolUse": pre_tool_hooks}
 
             # Wire can_use_tool callback for preventive tool validation
             # Skip entirely when SAFE_MODE=off
@@ -668,6 +685,31 @@ class ClaudeSDKManager:
                     "Custom tools enabled",
                     tools=[t.name for t in custom_tools],
                 )
+
+            # Always add delegate_task tool if hook is provided
+            if delegate_task_hook is not None:
+                from .tools.delegate import DelegateTaskTool
+                # Create a dummy tool instance just for the definition
+                # (the actual execution is handled by the PreToolUse hook)
+                class _DelegateTaskDef:
+                    name = "delegate_task"
+                    description = DelegateTaskTool.description
+                    parameters = DelegateTaskTool.parameters
+                custom_tools.append(_DelegateTaskDef())
+                logger.info("delegate_task tool definition added to custom tools")
+
+            # Pass custom tool definitions to SDK
+            if custom_tools:
+                options.tools = custom_tools
+                logger.info("Custom tools passed to SDK", tools=[t.name for t in custom_tools])
+            else:
+                logger.info("No custom tools to pass to SDK")
+
+            logger.info(
+                "SDK options summary",
+                tools_count=len(options.tools) if options.tools else 0,
+                hooks_count=len(options.hooks.get("PreToolUse", [])) if options.hooks else 0,
+            )
 
             # Resume previous session if we have a session_id
             if session_id and continue_session:

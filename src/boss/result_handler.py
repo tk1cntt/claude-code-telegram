@@ -8,6 +8,7 @@ and notifies the user.
 from typing import TYPE_CHECKING
 
 import structlog
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from ..events.types import TaskCompletedEvent, TaskFailedEvent
 
@@ -118,10 +119,30 @@ class ResultHandler:
         # Mark as failed in persistent queue
         await self._persistent_queue.mark_failed(event.task_id)
 
-        # Notify user
+        # Notify user with inline keyboard for retry/cancel/details
         error_preview = event.error[:200] if event.error else "Unknown error"
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "\U0001f504 Retry",
+                    callback_data=f"status_retry:{event.task_id}",
+                ),
+                InlineKeyboardButton(
+                    "\u274c Cancel",
+                    callback_data=f"status_cancel:{event.task_id}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "\U0001f4cb Details",
+                    callback_data=f"status_details:{event.task_id}",
+                ),
+            ],
+        ])
+
         await self._task_dispatcher._notify_user(
-            f"Task failed ({event.worker_bot_id}): {error_preview}"
+            f"\u274c Task failed ({event.worker_bot_id}): {error_preview}",
+            reply_markup=keyboard,
         )
 
         logger.warning(

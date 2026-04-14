@@ -8,7 +8,9 @@ classic mode, delegates to existing full-featured handlers.
 import asyncio
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -328,7 +330,8 @@ class MessageOrchestrator:
             ("status", self.agentic_status),
             ("list_bots", self.agentic_list_bots),
             ("verbose", self.agentic_verbose),
-            ("skills", self.agentic_skills),
+            ("skills", self.agentic_skills_command),
+            ("dispatch", self.agentic_dispatch_command),
             ("repo", self.agentic_repo),
             ("cd", command.change_directory),
             ("pwd", command.print_working_directory),
@@ -348,6 +351,20 @@ class MessageOrchestrator:
 
         for cmd, handler in handlers:
             app.add_handler(CommandHandler(cmd, self._inject_deps(handler)))
+
+        # Task management commands (boss-side delegation)
+        app.add_handler(
+            CommandHandler("tasks", self._inject_deps(self.tasks_list_command))
+        )
+        app.add_handler(
+            CommandHandler("task_status", self._inject_deps(self.task_status_command))
+        )
+        app.add_handler(
+            CommandHandler("retry", self._inject_deps(self.retry_command))
+        )
+        app.add_handler(
+            CommandHandler("cancel", self._inject_deps(self.cancel_command))
+        )
 
         # Text messages -> Claude
         app.add_handler(
@@ -447,6 +464,22 @@ class MessageOrchestrator:
             )
         )
 
+        # Task status callbacks (retry, cancel, details from failure notifications)
+        app.add_handler(
+            CallbackQueryHandler(
+                self._inject_deps(self._handle_status_callback),
+                pattern=r"^status_(retry|cancel|details):",
+            )
+        )
+
+        # Skill routing callbacks (skill_queue, skill_cancel)
+        app.add_handler(
+            CallbackQueryHandler(
+                self._inject_deps(self.skill_callback_handler),
+                pattern=r"^skill_(queue|cancel):",
+            )
+        )
+
         logger.info("Agentic handlers registered")
 
     def _register_classic_handlers(self, app: Application) -> None:
@@ -525,6 +558,10 @@ class MessageOrchestrator:
                 BotCommand("plan", "Enter plan mode (think only, no tools)"),
                 BotCommand("act", "Exit plan mode (execute tools normally)"),
                 BotCommand("restart", "Restart the bot"),
+                BotCommand("tasks", "List delegated tasks"),
+                BotCommand("task_status", "Check task status by ID"),
+                BotCommand("retry", "Retry a failed task"),
+                BotCommand("cancel", "Cancel an active task"),
                 # Vault commands (forwarded to Claude via _handle_unknown_command)
                 BotCommand("today", "Morning briefing and daily plan"),
                 BotCommand("closeday", "End of day review and reflection"),
@@ -534,6 +571,8 @@ class MessageOrchestrator:
             ]
             if self.settings.enable_project_threads:
                 commands.append(BotCommand("sync_threads", "Sync project topics"))
+            commands.append(BotCommand("dispatch", "Dispatch task with skill matching"))
+            commands.append(BotCommand("skills", "Show available worker skills"))
             return commands
         else:
             commands = [
@@ -728,7 +767,7 @@ class MessageOrchestrator:
                 bot_id=bot_id,
             )
 
-    async def agentic_skills(
+    async def _agentic_skills_legacy(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """List available Claude Code skills (global + project-local)."""
@@ -775,6 +814,169 @@ class MessageOrchestrator:
             lines.append("💡 <i>Skills are auto-loaded by Claude Code CLI.</i>")
 
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def agentic_dispatch_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Dispatch a task with automatic skill matching.
+
+        Usage: /dispatch <task description>
+        Creates a QueuedTask and routes through _dispatch_multi_skill.
+        """
+        user_id = update.effective_user.id if update.effective_user else 0
+        chat_id = update.effective_chat.id if update.effective_chat else 0
+        bot_id = context.bot_data.get("bot_id", "default")
+
+        # Extract description (everything after /dispatch)
+        full_text = update.message.text or ""
+        parts = full_text.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            await update.message.reply_text(
+                "Usage: <code>/dispatch &lt;task description&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        description = parts[1].strip()
+
+        # Create QueuedTask
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        task_id = f"dispatch_{uuid.uuid4().hex[:8]}"
+        task = QueuedTask(
+            task_id=task_id,
+            type="user_dispatch",
+            description=description,
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=chat_id,
+            metadata={"source": "dispatch_command"},
+        )
+
+        # Dispatch via TaskDispatcher
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+        if not task_dispatcher:
+            await update.message.reply_text(
+                "Task dispatcher is not available."
+            )
+            return
+
+        try:
+            await task_dispatcher._dispatch_multi_skill(task)
+            await update.message.reply_text(
+                f"\U0001f680 Dispatching task: <code>{task_id}</code>",
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logger.error("Dispatch command failed", error=str(e))
+            await update.message.reply_text(
+                f"Failed to dispatch task: {escape_html(str(e))}",
+                parse_mode="HTML",
+            )
+
+        audit_logger = context.bot_data.get("audit_logger")
+        if audit_logger:
+            await audit_logger.log_command(
+                user_id=user_id,
+                command="dispatch",
+                args=[description],
+                success=True,
+                bot_id=bot_id,
+            )
+
+    async def agentic_skills_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Show all worker agents with their skills, descriptions, and capacity.
+
+        REPLACES the old agentic_skills method that showed Claude Code skill files.
+        Per D-20, /skills shows worker skills from AgentRegistry.
+        """
+        agent_registry = context.bot_data.get("agent_registry")
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if not agent_registry:
+            await update.message.reply_text("Agent registry is not available.")
+            return
+
+        workers = agent_registry.get_workers()
+        if not workers:
+            await update.message.reply_text("No worker agents configured.")
+            return
+
+        lines = ["\U0001f916 <b>Available Workers</b>", ""]
+
+        for agent_id, profile in workers.items():
+            lines.append(f"<b>{escape_html(agent_id)}</b>")
+            skills_str = ", ".join(escape_html(s) for s in profile.skills)
+            lines.append(f"  Skills: {skills_str}")
+            lines.append(f"  Description: {escape_html(profile.description)}")
+            lines.append(f"  Max concurrent: {profile.max_concurrent_tasks}")
+
+            # Active task count (approximate)
+            active = 0
+            if task_dispatcher:
+                try:
+                    active = task_dispatcher._queue.active_count()
+                except Exception:
+                    active = 0
+            lines.append(f"  Active: {active}")
+            lines.append("")
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def skill_callback_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle inline keyboard callbacks for skill routing fallback.
+
+        Callback data format:
+        - skill_queue:{task_id} -> re-enqueue task with status queued_no_worker
+        - skill_cancel:{task_id} -> mark task as failed with reason no_matching_worker
+        """
+        query = update.callback_query
+        if not query or not query.data:
+            return
+
+        await query.answer()
+
+        # Parse callback data
+        parts = query.data.split(":", 1)
+        if len(parts) != 2:
+            logger.warning("Invalid skill callback format", callback_data=query.data)
+            return
+
+        prefix, task_id = parts
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if not task_dispatcher:
+            await query.message.edit_text("Task dispatcher is not available.")
+            return
+
+        if prefix == "skill_queue":
+            success = await task_dispatcher.handle_skill_queue_callback(task_id)
+            if success:
+                await query.message.edit_text(
+                    "\U0001f4cb Task queued. Will be dispatched when a matching "
+                    "worker becomes available."
+                )
+            else:
+                await query.message.edit_text(
+                    "\u26a0\ufe0f Task not found in queue."
+                )
+        elif prefix == "skill_cancel":
+            success = await task_dispatcher.handle_skill_cancel_callback(task_id)
+            if success:
+                await query.message.edit_text(
+                    "\u274c Task cancelled: no matching worker available."
+                )
+            else:
+                await query.message.edit_text(
+                    "\u26a0\ufe0f Task not found in queue."
+                )
+        else:
+            logger.warning("Unknown skill callback prefix", prefix=prefix)
 
     def _get_verbose_level(self, context: ContextTypes.DEFAULT_TYPE) -> int:
         """Return effective verbose level: per-user override or global default."""
@@ -1227,6 +1429,20 @@ class MessageOrchestrator:
                 message_thread_id=self._extract_thread_id(update),
             )
 
+        # Build delegate_task PreToolUse hook for non-blocking worker delegation
+        persistent_queue = context.bot_data.get("persistent_queue")
+        agent_registry = context.bot_data.get("agent_registry")
+        logger.info(
+            "delegate_task wiring check",
+            persistent_queue=persistent_queue is not None,
+            agent_registry=agent_registry is not None,
+            worker_count=len(agent_registry.get_workers()) if agent_registry else 0,
+        )
+        delegate_hook = self._build_delegate_task_hook(
+            persistent_queue, agent_registry, chat.id
+        )
+        logger.info("delegate_hook_built", hook=delegate_hook is not None)
+
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
 
@@ -1253,6 +1469,7 @@ class MessageOrchestrator:
                 interrupt_event=interrupt_event,
                 plan_mode=plan_mode,
                 telegram_context=tg_ctx,
+                delegate_task_hook=delegate_hook,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -2254,3 +2471,300 @@ class MessageOrchestrator:
                 success=True,
                 bot_id=context.bot_data.get("bot_id", "default"),
             )
+
+    # --- Task management commands (boss-side delegation) ---
+
+    async def tasks_list_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """List recent delegated tasks."""
+        persistent_queue = context.bot_data.get("persistent_queue")
+        if persistent_queue is None:
+            await update.message.reply_text("Task queue not initialized.")
+            return
+
+        active = persistent_queue.get_active_tasks()
+        queue_size = persistent_queue.size()
+
+        lines: List[str] = ["<b>Delegated Tasks</b>\n"]
+        if not active and queue_size == 0:
+            lines.append("No tasks in queue. Delegate work with /new or tell me a task.")
+        else:
+            if active:
+                lines.append(f"Active: {len(active)}")
+                for task_id, status in list(active.items())[:10]:
+                    short_id = task_id[:8]
+                    lines.append(f"  {short_id}... — {status}")
+            if queue_size > 0:
+                lines.append(f"Queued: {queue_size}")
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def task_status_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Get status for a specific task: /task_status {task_id}."""
+        if not update.message:
+            return
+        args = update.message.text.split()[1:] if update.message.text else []
+        if not args:
+            await update.message.reply_text(
+                "Usage: <code>/task_status &lt;task_id&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        task_id = args[0]
+        persistent_queue = context.bot_data.get("persistent_queue")
+        boss_monitor = context.bot_data.get("boss_task_monitor")
+
+        if persistent_queue is None:
+            await update.message.reply_text("Task queue not initialized.")
+            return
+
+        # Check if task is active
+        active = persistent_queue.get_active_tasks()
+        is_active = task_id in active
+
+        # Get detailed status from boss monitor
+        status_entry = None
+        if boss_monitor:
+            status_entry = await boss_monitor.get_task_status(task_id)
+
+        lines: List[str] = [f"<b>Task Status</b>\n"]
+        lines.append(f"ID: <code>{escape_html(task_id)}</code>")
+        lines.append(f"Active: {'yes' if is_active else 'no'}")
+
+        if status_entry:
+            lines.append(f"Worker: <code>{escape_html(status_entry.worker_bot_id)}</code>")
+            lines.append(f"Phase: {escape_html(status_entry.phase)}")
+            if status_entry.tool_name:
+                lines.append(f"Tool: <code>{escape_html(status_entry.tool_name)}</code>")
+            lines.append(f"Elapsed: {status_entry.elapsed_seconds:.1f}s")
+            if status_entry.session_id:
+                lines.append(f"Session: <code>{escape_html(status_entry.session_id)}</code>")
+
+            # Show inline keyboard if stalled
+            now = datetime.now(UTC)
+            age = (now - status_entry.timestamp).total_seconds()
+            stalled = age > 120  # ANOMALY_THRESHOLD_SECONDS
+
+            if stalled or is_active:
+                keyboard = InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton(
+                            "Retry", callback_data=f"status_retry:{task_id}"
+                        ),
+                        InlineKeyboardButton(
+                            "Cancel", callback_data=f"status_cancel:{task_id}"
+                        ),
+                    ],
+                ])
+                await update.message.reply_text(
+                    "\n".join(lines), parse_mode="HTML", reply_markup=keyboard
+                )
+                return
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def retry_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Retry a failed task: /retry {task_id}."""
+        if not update.message:
+            return
+        args = update.message.text.split()[1:] if update.message.text else []
+        if not args:
+            await update.message.reply_text(
+                "Usage: <code>/retry &lt;task_id&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        task_id = args[0]
+        persistent_queue = context.bot_data.get("persistent_queue")
+
+        if persistent_queue is None:
+            await update.message.reply_text("Task queue not initialized.")
+            return
+
+        # Check if task exists in active tasks
+        active = persistent_queue.get_active_tasks()
+        if task_id not in active:
+            await update.message.reply_text(
+                f"Task <code>{escape_html(task_id)}</code> not found in active tasks."
+            )
+            return
+
+        await update.message.reply_text(
+            f"Task <code>{escape_html(task_id)}</code> marked for retry. "
+            f"It will be re-enqueued when the current attempt times out or fails."
+        )
+
+    async def cancel_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Cancel a task: /cancel {task_id}."""
+        if not update.message:
+            return
+        args = update.message.text.split()[1:] if update.message.text else []
+        if not args:
+            await update.message.reply_text(
+                "Usage: <code>/cancel &lt;task_id&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        task_id = args[0]
+        persistent_queue = context.bot_data.get("persistent_queue")
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if persistent_queue is None:
+            await update.message.reply_text("Task queue not initialized.")
+            return
+
+        active = persistent_queue.get_active_tasks()
+        if task_id not in active:
+            await update.message.reply_text(
+                f"Task <code>{escape_html(task_id)}</code> not found in active tasks."
+            )
+            return
+
+        # Cancel timeout and mark as failed
+        if task_dispatcher:
+            task_dispatcher._timeout_manager.cancel_timeout(task_id)
+
+        await persistent_queue.mark_failed(task_id)
+
+        await update.message.reply_text(
+            f"Task <code>{escape_html(task_id)}</code> cancelled."
+        )
+
+    async def _handle_status_callback(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle status_retry:, status_cancel:, status_details: callbacks."""
+        query = update.callback_query
+        if query is None:
+            return
+
+        try:
+            await query.answer()
+        except Exception:
+            pass
+
+        # Parse callback_data: status_action:task_id
+        parts = query.data.split(":", 1)
+        if len(parts) < 2:
+            return
+
+        action = parts[0]  # status_retry, status_cancel, status_details
+        task_id = parts[1]
+
+        if action == "status_retry":
+            await self._handle_status_retry(query, task_id, context)
+        elif action == "status_cancel":
+            await self._handle_status_cancel(query, task_id, context)
+        elif action == "status_details":
+            await self._handle_status_details(query, task_id, context)
+
+    async def _handle_status_retry(
+        self, query: Any, task_id: str, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle retry callback for a failed task."""
+        persistent_queue = context.bot_data.get("persistent_queue")
+        if persistent_queue is None:
+            await query.edit_message_text("Task queue not initialized.")
+            return
+
+        # Remove from active and re-enqueue
+        if task_id in persistent_queue.get_active_tasks():
+            await persistent_queue.mark_failed(task_id)
+
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+        if task_dispatcher:
+            task_dispatcher._timeout_manager.cancel_timeout(task_id)
+
+        await query.edit_message_text(
+            f"Task <code>{escape_html(task_id)}</code> queued for retry.",
+            parse_mode="HTML",
+        )
+
+    async def _handle_status_cancel(
+        self, query: Any, task_id: str, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle cancel callback for a failed task."""
+        persistent_queue = context.bot_data.get("persistent_queue")
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if persistent_queue:
+            if task_id in persistent_queue.get_active_tasks():
+                await persistent_queue.mark_failed(task_id)
+
+        if task_dispatcher:
+            task_dispatcher._timeout_manager.cancel_timeout(task_id)
+
+        await query.edit_message_text(
+            f"Task <code>{escape_html(task_id)}</code> cancelled.",
+            parse_mode="HTML",
+        )
+
+    async def _handle_status_details(
+        self, query: Any, task_id: str, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle details callback — show full task info."""
+        persistent_queue = context.bot_data.get("persistent_queue")
+        boss_monitor = context.bot_data.get("boss_task_monitor")
+
+        if persistent_queue is None:
+            await query.edit_message_text("Task queue not initialized.")
+            return
+
+        active = persistent_queue.get_active_tasks()
+        is_active = task_id in active
+
+        status_entry = None
+        if boss_monitor:
+            status_entry = await boss_monitor.get_task_status(task_id)
+
+        lines: List[str] = [f"<b>Task Details</b>\n"]
+        lines.append(f"ID: <code>{escape_html(task_id)}</code>")
+        lines.append(f"Active: {'yes' if is_active else 'no'}")
+
+        if status_entry:
+            lines.append(f"Worker: <code>{escape_html(status_entry.worker_bot_id)}</code>")
+            lines.append(f"Phase: {escape_html(status_entry.phase)}")
+            if status_entry.tool_name:
+                lines.append(f"Tool: <code>{escape_html(status_entry.tool_name)}</code>")
+            lines.append(f"Elapsed: {status_entry.elapsed_seconds:.1f}s")
+            if status_entry.session_id:
+                lines.append(f"Session: <code>{escape_html(status_entry.session_id)}</code>")
+            if status_entry.files_modified:
+                lines.append(
+                    f"Files: {', '.join(escape_html(f) for f in status_entry.files_modified)}"
+                )
+        else:
+            lines.append("No detailed status available.")
+
+        await query.edit_message_text("\n".join(lines), parse_mode="HTML")
+
+    @staticmethod
+    def _build_delegate_task_hook(
+        persistent_queue: Any,
+        agent_registry: Any,
+        chat_id: int,
+    ) -> Optional[Any]:
+        """Build the PreToolUse hook for delegate_task tool.
+
+        Returns None if no persistent queue is available.
+        """
+        if persistent_queue is None or agent_registry is None:
+            return None
+
+        from ..claude.tools import make_delegate_task_hook
+
+        return make_delegate_task_hook(
+            persistent_queue=persistent_queue,
+            agent_registry=agent_registry,
+            boss_chat_id=chat_id,
+        )

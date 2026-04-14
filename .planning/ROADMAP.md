@@ -15,9 +15,10 @@ Mỗi phase độc lập ship được — hệ thống measurable improvement s
 - [x] **Phase 01b: Persistent Queue + Jira Sync** — SQLite persistent queue, Jira Cloud outbound sync
 - [x] **Phase 2: Worker Protocol** — Worker agents nhận task từ Boss, thực thi, báo cáo result (completed 2026-04-13)
 - [ ] **Phase 3: Status Reporting** — Real-time status tracking giữa Boss và workers
-- [ ] **Phase 4: Recovery System** — Boss detect worker fail/stall và re-dispatch
+- [x] **Phase 4: Recovery System** — Boss detect worker fail/stall và re-dispatch (completed 2026-04-14)
 - [ ] **Phase 5: Skill Routing** — Boss match task với worker skill, fallback handling
 - [ ] **Phase 6: Audit + Observability** — Audit log + structured result reporting
+- [ ] **Phase 7: Resilience & Error Handling** — Enhanced error classification, context compaction, model failover (learned from OpenClaw pipeline analysis)
 
 ## Phase Details
 
@@ -77,9 +78,9 @@ Plans:
 | `src/storage/facade.py` | Thêm `task_queue` repository |
 | `src/boss/__init__.py` | Export `PersistentQueue` |
 | `src/boss/task_dispatcher.py` | Gọi `mark_dispatched` trên persistent queue |
-| `src/config/settings.py` | 7 Jira config fields |
+| `src/config/settings.py` | |
 | `src/config/features.py` | `jira_enabled` property |
-| `src/events/types.py` | 4 task event types |
+| `src/events/types.py` | 4 event types |
 
 **Jira config (`.env`):**
 ```
@@ -109,33 +110,46 @@ Plans:
 - [x] 02-02-PLAN.md — Worker lifecycle wiring, health monitoring, multi-bot startup integration (REQ-02, REQ-06, REQ-07)
 
 ### Phase 3: Status Reporting
-**Goal:** Real-time status tracking — Boss biết state của mỗi worker
+**Goal:** Real-time status tracking — Boss biết state của mỗi worker, user monitor qua Telegram
 **Depends on**: Phase 1, Phase 2
 **Requirements**: REQ-03
 **Success Criteria** (what must be TRUE):
-  1. Worker báo cáo status định kỳ cho Boss (idle, working, done, failed)
-  2. Boss có status dashboard — query `/status` thấy state mỗi worker
-  3. Status update real-time — Boss push status cho user khi có change
-  4. Status history — Boss lưu lịch sử state transitions
-**Plans**: TBD
+  1. Worker báo cáo status định kỳ cho Boss qua Telegram Bot API (mỗi 30s): `{task_id, phase, tool_name, files_modified, elapsed_seconds}`
+  2. Boss lưu status vào `task_status_history` table (SQLite) — query được lịch sử
+  3. User query `/task_status {task_id}` — Boss reply chi tiết task đang chạy
+  4. Khi task failed, user nhận notification với inline keyboard [🔄 Retry] [❌ Cancel] [📋 Details]
+  5. Status reporter crash KHÔNG làm task chính fail (independent asyncio.Task)
+  6. Dùng `edit_message_text` thay vì `send_message` để update status — tránh Telegram rate limit
 
-Plans:
-- [ ] TBD (run /gsd-plan-phase 3 to break down)
+**Design decision:** Incremental approach — Phase 3 (visibility) trước, Phase 4 (auto-recovery với checkpoint resume) sau. Xem `.planning/research/ARCH-REVIEW-task-monitoring-recovery.md` cho 4-step architectural review.
+
+**Phase 3A Plans:**
+- [ ] 03-01-PLAN.md — Migration 8 (task_status_history table), Migration 9 (session_id column), TaskStatusEvent, TaskStatusRepository
+- [ ] 03-02-PLAN.md — TaskStatusReporter (worker-side background task), streaming callback lưu session_id
+- [ ] 03-03-PLAN.md — BossTaskMonitor (subscribe status, lưu DB, detect anomaly), Telegram commands (/tasks, /task_status, /retry, /cancel)
+
+**Phase 3B Plans (extend Phase 3):**
+- [ ] 03-04-PLAN.md — Checkpoint persistence trong streaming callback, session_id lưu vào task_queue_items
 
 ### Phase 4: Recovery System
-**Goal:** Boss detect worker fail/stall và re-dispatch task
+**Goal:** Boss detect worker fail/stall, auto-retry với checkpoint resume từ Claude session
 **Depends on**: Phase 1, Phase 2, Phase 3
 **Requirements**: REQ-04
 **Success Criteria** (what must be TRUE):
-  1. Boss detect worker stall — không có heartbeat sau N giây
-  2. Boss detect worker failure — result báo lỗi hoặc timeout
-  3. Boss re-dispatch task tới worker khác (cùng skill)
-  4. Recovery log — Boss record mỗi lần fail/recovery
-  5. Max retry limit — không retry vô hạn (default: 3 lần)
-**Plans**: TBD
+  1. Boss detect worker stall — không có status update > 2 phút (anomaly detection từ Phase 3)
+  2. Boss detect worker failure — TaskFailedEvent từ EventBus
+  3. RecoveryManager đọc checkpoint: nếu có valid session_id → retry với `force_new=False, session_id=old`
+  4. Retry policy: max 3 lần, exponential backoff, progress validation (nếu không progress sau 5 turn → fallback force_new=True)
+  5. Task ID include attempt number để tránh race condition (`task_abc123_attempt1` vs `task_abc123_attempt2`)
+  6. Không có orphaned Claude CLI processes sau timeout/recovery
+  7. Recovery log — Boss record mỗi lần fail/recovery với reason, checkpoint data, outcome
 
-Plans:
-- [ ] TBD (run /gsd-plan-phase 4 to break down)
+**Design decision:** Checkpoint resume KHÔNG phải là primary recovery strategy. Claude CLI session có thể corrupt/expired. Luôn có fallback: no checkpoint → re-dispatch từ đầu. Xem `.planning/research/ARCH-REVIEW-task-monitoring-recovery.md` cho adversarial analysis.
+
+**Phase 4 Plans:**
+- [x] 04-01-PLAN.md — RecoveryManager (boss-side), retry policy, attempt-based task IDs, race condition prevention
+- [x] 04-02-PLAN.md — WorkerExecutor resume support: `_run_with_resume()`, session_id validation, progress checkpoint
+- [x] 04-03-PLAN.md — Recovery logging + integration tests + chaos testing
 
 ### Phase 5: Skill Routing
 **Goal:** Boss match task với worker skill, fallback handling
@@ -147,10 +161,11 @@ Plans:
   3. Skill matching: code → Coder, research → Researcher, test → QA
   4. Fallback — không có worker phù hợp → Boss báo user hoặc queue
   5. Multi-skill task — Boss split và dispatch tới nhiều workers
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 5 to break down)
+- [x] 05-01-PLAN.md — Two-tier skill matching (exact + keyword), least-loaded selection, enhanced _select_worker
+- [x] 05-02-PLAN.md — Multi-skill sequential dispatch, /dispatch and /skills commands, fallback queue/cancel callbacks
 
 ### Phase 6: Audit + Observability
 **Goal:** Audit log + structured result reporting
@@ -166,10 +181,25 @@ Plans:
 Plans:
 - [ ] TBD (run /gsd-plan-phase 6 to break down)
 
+### Phase 7: Resilience & Error Handling
+**Goal:** Nâng cấp hệ thống resilience học từ OpenClaw execution pipeline
+**Depends on**: Phase 3, Phase 4
+**Requirements**: REQ-04 (enhanced), REQ-03 (enhanced)
+**Success Criteria** (what must be TRUE):
+  1. Error classification — phân loại lỗi: rate_limit, context_overflow, auth_failure, timeout, billing_error — mỗi loại recovery strategy riêng
+  2. Context compaction — session dài tự động truncate/nén old tool results
+  3. Retry strategy table — không retry blind, dựa vào error type để quyết định backoff/rotate/failover/surface
+  4. Progress-based recovery — nếu task không progress (turn_count không đổi) sau N turn → force recovery
+  5. Graceful degradation — khi worker down, Boss vẫn nhận task và queue cho khi worker back online
+**Plans**: TBD (research phase — learn from OpenClaw pipeline at `D:\openclaw\.planning\research\execution-pipeline-report.md`)
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 7 to break down)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 01 -> 01b -> 02 -> 03 -> 04 -> 05 -> 06
+Phases execute in numeric order: 01 -> 01b -> 02 -> 03 -> 04 -> 05 -> 06 -> 07
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -177,23 +207,24 @@ Phases execute in numeric order: 01 -> 01b -> 02 -> 03 -> 04 -> 05 -> 06
 | 01b. Persistent Queue + Jira Sync | Impl. | Complete | 2026-04-13 |
 | 02. Worker Protocol | 2/2 | Complete   | 2026-04-13 |
 | 03. Status Reporting | 0/0 | Pending | -- |
-| 04. Recovery System | 0/0 | Pending | -- |
-| 05. Skill Routing | 0/0 | Pending | -- |
+| 04. Recovery System | 3/3 | **Complete** | 2026-04-14 |
+| 05. Skill Routing | 2/2 | Complete    | 2026-04-14 |
 | 06. Audit + Observability | 0/0 | Pending | -- |
+| 07. Resilience & Error Handling | 0/0 | Pending | -- |
 
 ## Coverage validation
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | REQ-01: Task dispatch via Telegram API | Phase 01 | Complete |
-| REQ-02: Worker isolation + roles | Phase 2 | Planned |
+| REQ-02: Worker isolation + roles | Phase 2 | Complete |
 | REQ-03: Real-time status | Phase 3 | Pending |
-| REQ-04: Recovery mechanism | Phase 4 | Pending |
+| REQ-04: Recovery mechanism | Phase 4 | **Complete** |
 | REQ-05: Task queue + priority | Phase 01 | Complete |
-| REQ-06: Agent lifecycle | Phase 2 | Planned |
-| REQ-07: Structured results | Phase 2 | Planned |
+| REQ-06: Agent lifecycle | Phase 2 | Complete |
+| REQ-07: Structured results | Phase 2 | Complete |
 | REQ-08: Timeout handling | Phase 01 | Complete |
-| REQ-09: Skill routing | Phase 5 | Pending |
+| REQ-09: Skill routing | Phase 5 | **Complete** |
 | REQ-10: Audit log | Phase 6 | Pending |
 | REQ-11: Persistent task queue | Phase 01b | Complete |
 | REQ-12: Jira Cloud sync | Phase 01b | Complete |

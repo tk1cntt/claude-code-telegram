@@ -42,6 +42,7 @@ class ClaudeIntegration:
         images: Optional[List[Dict[str, str]]] = None,
         plan_mode: bool = False,
         telegram_context: Optional[Dict[str, Any]] = None,
+        delegate_task_hook: Optional[Any] = None,
     ) -> ClaudeResponse:
         """Run Claude Code command with full integration.
 
@@ -98,6 +99,7 @@ class ClaudeIntegration:
                     images=images,
                     plan_mode=plan_mode,
                     telegram_context=telegram_context,
+                    delegate_task_hook=delegate_task_hook,
                 )
             except Exception as resume_error:
                 # If resume failed (e.g., session expired/missing on Claude's side),
@@ -126,6 +128,7 @@ class ClaudeIntegration:
                         images=images,
                         plan_mode=plan_mode,
                         telegram_context=telegram_context,
+                        delegate_task_hook=delegate_task_hook,
                     )
                 else:
                     raise
@@ -173,6 +176,7 @@ class ClaudeIntegration:
         images: Optional[List[Dict[str, str]]] = None,
         plan_mode: bool = False,
         telegram_context: Optional[Dict[str, Any]] = None,
+        delegate_task_hook: Optional[Any] = None,
     ) -> ClaudeResponse:
         """Execute command via SDK."""
         return await self.sdk_manager.execute_command(
@@ -185,6 +189,7 @@ class ClaudeIntegration:
             images=images,
             plan_mode=plan_mode,
             telegram_context=telegram_context,
+            delegate_task_hook=delegate_task_hook,
         )
 
     async def _find_resumable_session(

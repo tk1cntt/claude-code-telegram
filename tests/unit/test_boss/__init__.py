@@ -1,0 +1,1 @@
+"""Boss agent coordination tests."""

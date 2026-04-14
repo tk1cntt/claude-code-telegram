@@ -9,6 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+# Unset CLAUDECODE so the bot can launch `claude` CLI subprocesses.
+# When running inside Claude Code, this variable prevents nested sessions.
+os.environ.pop("CLAUDECODE", None)
+
 import structlog
 
 from src import __version__
@@ -284,33 +288,39 @@ async def _create_multi_bot_application(
     )
     event_security.register()
 
-    # Create BotManager with AgentRegistry for worker discovery
-    from src.bot.manager import BotManager
-    from src.config.agent_profile import load_agent_profiles
-
-    agent_registry = load_agent_profiles()
-
-    bot_manager = BotManager(
-        multi_config, global_settings, storage, agent_registry=agent_registry,
-    )
-
     # Boss-side components: PersistentQueue, TaskDispatcher, ResultHandler
     # (WorkerExecutors are created per-bot inside BotManager._create_bot_instance)
     from src.boss.persistent_queue import PersistentQueue
     from src.boss.result_handler import ResultHandler
     from src.boss.task_dispatcher import TaskDispatcher
+    from src.config.agent_profile import load_agent_profiles
+
+    agent_registry = load_agent_profiles()
+
+    # Create BotManager with AgentRegistry for worker discovery
+    # (must be created before TaskDispatcher which needs it)
+    from src.bot.manager import BotManager
+
+    bot_manager = BotManager(
+        multi_config, global_settings, storage,
+        agent_registry=agent_registry,
+        persistent_queue=None,  # Set after queue is created
+    )
 
     persistent_queue = None
     task_dispatcher = None
     result_handler = None
 
     if agent_registry is not None and len(agent_registry.get_workers()) > 0:
-        # Create PersistentQueue (uses task_queue_repository from storage)
+        # Create PersistentQueue (uses task_queue from storage)
         persistent_queue = PersistentQueue(
-            repository=storage.task_queue_repository,
+            repository=storage.task_queue,
             bot_id="boss",
         )
         await persistent_queue.initialize()
+
+        # Wire persistent_queue into BotManager
+        bot_manager.set_persistent_queue(persistent_queue)
 
         # Create TaskDispatcher — fetches WorkerExecutors from BotManager dynamically
         task_dispatcher = TaskDispatcher(
@@ -319,6 +329,9 @@ async def _create_multi_bot_application(
             bot_manager=bot_manager,
             boss_chat_id=0,  # Set from first user message
         )
+
+        # Wire task_dispatcher into BotManager so it's available in bot_data
+        bot_manager.set_task_dispatcher(task_dispatcher)
 
         # Create ResultHandler and subscribe to events
         result_handler = ResultHandler(
@@ -372,6 +385,7 @@ async def _create_multi_bot_application(
         "audit_logger": audit_logger,
         "claude_integration": claude_integration,
         "agent_registry": agent_registry,
+        "persistent_queue": persistent_queue,
     }
 
 

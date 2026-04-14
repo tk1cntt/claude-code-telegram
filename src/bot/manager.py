@@ -44,6 +44,7 @@ class BotManager:
         storage: Storage,
         bot_settings_list: Optional[List[Settings]] = None,
         agent_registry: Optional[Any] = None,
+        persistent_queue: Optional[Any] = None,
     ) -> None:
         """Initialize BotManager with config references.
 
@@ -54,6 +55,7 @@ class BotManager:
             bot_settings_list: Optional per-bot Settings list. If None,
                 created from multi_config + global_settings.
             agent_registry: AgentRegistry for worker discovery.
+            persistent_queue: PersistentQueue for task delegation.
         """
         self.multi_config = multi_config
         self.global_settings = global_settings
@@ -62,6 +64,8 @@ class BotManager:
         self._bot_instances: Dict[str, ClaudeCodeBot] = {}
         self._bot_tasks: Dict[str, asyncio.Task] = {}
         self._agent_registry = agent_registry
+        self._persistent_queue = persistent_queue
+        self._task_dispatcher: Any = None
         # Worker executors keyed by bot_id, populated during _create_bot_instance
         self._worker_executors: Dict[str, Any] = {}
 
@@ -220,6 +224,9 @@ class BotManager:
             "project_registry": None,
             "project_threads_manager": None,
             "bot_id": bot_id,
+            "persistent_queue": self._persistent_queue,
+            "task_dispatcher": self._task_dispatcher,
+            "agent_registry": self._agent_registry,
         }
 
         # Worker mode setup for non-boss bots (flag only — actual setup after bot creation)
@@ -504,6 +511,29 @@ class BotManager:
         logger.info("Single bot shutdown complete", bot_id=bot_id)
 
     # --- Health reporting ---
+
+    def set_persistent_queue(self, queue: Any) -> None:
+        """Set the persistent queue after initialization.
+
+        Used when queue is created after BotManager but before task dispatch.
+        """
+        self._persistent_queue = queue
+        # Update existing bot deps dict to include the queue
+        for bot in self._bot_instances.values():
+            if "persistent_queue" in bot.deps:
+                bot.deps["persistent_queue"] = queue
+
+    def set_task_dispatcher(self, dispatcher: Any) -> None:
+        """Set the task dispatcher after initialization.
+
+        Used when dispatcher is created after BotManager but before
+        bot instances need access via context.bot_data.
+        """
+        self._task_dispatcher = dispatcher
+        # Update existing bot deps dict to include the dispatcher
+        for bot in self._bot_instances.values():
+            if "task_dispatcher" in bot.deps:
+                bot.deps["task_dispatcher"] = dispatcher
 
     def get_health_summary(self) -> str:
         """Return formatted text summary of all bot health statuses.
