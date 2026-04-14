@@ -8,6 +8,7 @@ classic mode, delegates to existing full-featured handlers.
 import asyncio
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -329,7 +330,8 @@ class MessageOrchestrator:
             ("status", self.agentic_status),
             ("list_bots", self.agentic_list_bots),
             ("verbose", self.agentic_verbose),
-            ("skills", self.agentic_skills),
+            ("skills", self.agentic_skills_command),
+            ("dispatch", self.agentic_dispatch_command),
             ("repo", self.agentic_repo),
             ("cd", command.change_directory),
             ("pwd", command.print_working_directory),
@@ -470,6 +472,14 @@ class MessageOrchestrator:
             )
         )
 
+        # Skill routing callbacks (skill_queue, skill_cancel)
+        app.add_handler(
+            CallbackQueryHandler(
+                self._inject_deps(self.skill_callback_handler),
+                pattern=r"^skill_(queue|cancel):",
+            )
+        )
+
         logger.info("Agentic handlers registered")
 
     def _register_classic_handlers(self, app: Application) -> None:
@@ -561,6 +571,8 @@ class MessageOrchestrator:
             ]
             if self.settings.enable_project_threads:
                 commands.append(BotCommand("sync_threads", "Sync project topics"))
+            commands.append(BotCommand("dispatch", "Dispatch task with skill matching"))
+            commands.append(BotCommand("skills", "Show available worker skills"))
             return commands
         else:
             commands = [
@@ -802,6 +814,169 @@ class MessageOrchestrator:
             lines.append("💡 <i>Skills are auto-loaded by Claude Code CLI.</i>")
 
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def agentic_dispatch_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Dispatch a task with automatic skill matching.
+
+        Usage: /dispatch <task description>
+        Creates a QueuedTask and routes through _dispatch_multi_skill.
+        """
+        user_id = update.effective_user.id if update.effective_user else 0
+        chat_id = update.effective_chat.id if update.effective_chat else 0
+        bot_id = context.bot_data.get("bot_id", "default")
+
+        # Extract description (everything after /dispatch)
+        full_text = update.message.text or ""
+        parts = full_text.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            await update.message.reply_text(
+                "Usage: <code>/dispatch &lt;task description&gt;</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        description = parts[1].strip()
+
+        # Create QueuedTask
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        task_id = f"dispatch_{uuid.uuid4().hex[:8]}"
+        task = QueuedTask(
+            task_id=task_id,
+            type="user_dispatch",
+            description=description,
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=7200,
+            callback_chat_id=chat_id,
+            metadata={"source": "dispatch_command"},
+        )
+
+        # Dispatch via TaskDispatcher
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+        if not task_dispatcher:
+            await update.message.reply_text(
+                "Task dispatcher is not available."
+            )
+            return
+
+        try:
+            await task_dispatcher._dispatch_multi_skill(task)
+            await update.message.reply_text(
+                f"\U0001f680 Dispatching task: <code>{task_id}</code>",
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logger.error("Dispatch command failed", error=str(e))
+            await update.message.reply_text(
+                f"Failed to dispatch task: {escape_html(str(e))}",
+                parse_mode="HTML",
+            )
+
+        audit_logger = context.bot_data.get("audit_logger")
+        if audit_logger:
+            await audit_logger.log_command(
+                user_id=user_id,
+                command="dispatch",
+                args=[description],
+                success=True,
+                bot_id=bot_id,
+            )
+
+    async def agentic_skills_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Show all worker agents with their skills, descriptions, and capacity.
+
+        REPLACES the old agentic_skills method that showed Claude Code skill files.
+        Per D-20, /skills shows worker skills from AgentRegistry.
+        """
+        agent_registry = context.bot_data.get("agent_registry")
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if not agent_registry:
+            await update.message.reply_text("Agent registry is not available.")
+            return
+
+        workers = agent_registry.get_workers()
+        if not workers:
+            await update.message.reply_text("No worker agents configured.")
+            return
+
+        lines = ["\U0001f916 <b>Available Workers</b>", ""]
+
+        for agent_id, profile in workers.items():
+            lines.append(f"<b>{escape_html(agent_id)}</b>")
+            skills_str = ", ".join(escape_html(s) for s in profile.skills)
+            lines.append(f"  Skills: {skills_str}")
+            lines.append(f"  Description: {escape_html(profile.description)}")
+            lines.append(f"  Max concurrent: {profile.max_concurrent_tasks}")
+
+            # Active task count (approximate)
+            active = 0
+            if task_dispatcher:
+                try:
+                    active = task_dispatcher._queue.active_count()
+                except Exception:
+                    active = 0
+            lines.append(f"  Active: {active}")
+            lines.append("")
+
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def skill_callback_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle inline keyboard callbacks for skill routing fallback.
+
+        Callback data format:
+        - skill_queue:{task_id} -> re-enqueue task with status queued_no_worker
+        - skill_cancel:{task_id} -> mark task as failed with reason no_matching_worker
+        """
+        query = update.callback_query
+        if not query or not query.data:
+            return
+
+        await query.answer()
+
+        # Parse callback data
+        parts = query.data.split(":", 1)
+        if len(parts) != 2:
+            logger.warning("Invalid skill callback format", callback_data=query.data)
+            return
+
+        prefix, task_id = parts
+        task_dispatcher = context.bot_data.get("task_dispatcher")
+
+        if not task_dispatcher:
+            await query.message.edit_text("Task dispatcher is not available.")
+            return
+
+        if prefix == "skill_queue":
+            success = await task_dispatcher.handle_skill_queue_callback(task_id)
+            if success:
+                await query.message.edit_text(
+                    "\U0001f4cb Task queued. Will be dispatched when a matching "
+                    "worker becomes available."
+                )
+            else:
+                await query.message.edit_text(
+                    "\u26a0\ufe0f Task not found in queue."
+                )
+        elif prefix == "skill_cancel":
+            success = await task_dispatcher.handle_skill_cancel_callback(task_id)
+            if success:
+                await query.message.edit_text(
+                    "\u274c Task cancelled: no matching worker available."
+                )
+            else:
+                await query.message.edit_text(
+                    "\u26a0\ufe0f Task not found in queue."
+                )
+        else:
+            logger.warning("Unknown skill callback prefix", prefix=prefix)
 
     def _get_verbose_level(self, context: ContextTypes.DEFAULT_TYPE) -> int:
         """Return effective verbose level: per-user override or global default."""
