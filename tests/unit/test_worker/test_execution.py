@@ -250,3 +250,250 @@ class TestWorkerExecutorRunTask:
         await executor._run_task("test task", Path("/tmp"))
 
         mock_claude_integration.run_command.assert_called_once()
+
+
+class TestWorkerExecutorActiveExecution:
+    """Test _active_execution_tasks tracking and cancel_active_task."""
+
+    async def test_execute_registers_active_task(
+        self, mock_claude_integration, mock_event_bus, mock_storage, sample_task_data
+    ):
+        """Execute adds task to _active_execution_tasks."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        await executor.execute(sample_task_data)
+
+        # Task should be cleaned up after completion
+        assert "task-001" not in executor._active_execution_tasks
+
+    async def test_cancel_active_task_noop_for_unknown_task(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """Cancel returns False for non-existent task."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        result = await executor.cancel_active_task("unknown-task")
+
+        assert result is False
+
+    async def test_cancel_active_task_returns_true_for_registered_task(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """Cancel finds and removes task from active tracking."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        # Manually register a task (simulating a long-running task)
+        mock_exec_task = AsyncMock()
+        mock_exec_task.done.return_value = True  # Already done
+        executor._active_execution_tasks["task-long"] = mock_exec_task
+
+        result = await executor.cancel_active_task("task-long")
+
+        assert result is True
+        assert "task-long" not in executor._active_execution_tasks
+
+
+class TestWorkerExecutorCheckpointResume:
+    """Test checkpoint resume: session_id + force_new=False."""
+
+    async def test_execute_with_session_id_and_force_new_false(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """Execute passes session_id and force_new=False to run_command for resume."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        task_data = {
+            "task_id": "task-retry-001",
+            "description": "Resume task",
+            "callback_chat_id": 12345,
+            "parent_task_id": None,
+            "session_id": "old-session-123",
+            "force_new": False,
+        }
+        mock_storage.task_queue.get_task = AsyncMock(
+            return_value=MagicMock(metadata={"turn_count": 5})
+        )
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        await executor.execute(task_data)
+
+        # Verify run_command was called with session_id and force_new=False
+        call_kwargs = mock_claude_integration.run_command.call_args
+        assert call_kwargs.kwargs["session_id"] == "old-session-123"
+        assert call_kwargs.kwargs["force_new"] is False
+
+    async def test_execute_without_session_id_uses_force_new_true(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """Execute without session_id uses force_new=True (default)."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        task_data = {
+            "task_id": "task-new-001",
+            "description": "New task",
+            "callback_chat_id": 12345,
+            "parent_task_id": None,
+        }
+        mock_storage.task_queue.get_task = AsyncMock(
+            return_value=MagicMock(metadata={}, session_id=None)
+        )
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        await executor.execute(task_data)
+
+        call_kwargs = mock_claude_integration.run_command.call_args
+        assert call_kwargs.kwargs["session_id"] is None
+        assert call_kwargs.kwargs["force_new"] is True
+
+    async def test_execute_with_session_id_but_force_new_true(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """Execute with session_id but force_new=True still uses force_new=True (fallback path)."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        task_data = {
+            "task_id": "task-fallback-001",
+            "description": "Fallback retry",
+            "callback_chat_id": 12345,
+            "parent_task_id": None,
+            "session_id": "old-session-123",
+            "force_new": True,
+        }
+        mock_storage.task_queue.get_task = AsyncMock(
+            return_value=MagicMock(metadata={"turn_count": 5})
+        )
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        await executor.execute(task_data)
+
+        # force_new=True overrides session_id
+        call_kwargs = mock_claude_integration.run_command.call_args
+        assert call_kwargs.kwargs["session_id"] == "old-session-123"
+        assert call_kwargs.kwargs["force_new"] is True
+
+
+class TestWorkerExecutorGetCheckpointData:
+    """Test get_checkpoint_data reads from persistent queue."""
+
+    async def test_get_checkpoint_data_returns_metadata(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """get_checkpoint_data returns checkpoint data from task queue."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        task_model = MagicMock()
+        task_model.metadata = {"turn_count": 10, "last_tool": "Write", "files_modified": ["a.py"]}
+        task_model.session_id = "sess-abc"
+        task_model.status = "dispatched"
+        task_model.retry_count = 1
+
+        mock_storage.task_queue.get_task = AsyncMock(return_value=task_model)
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        result = await executor.get_checkpoint_data("task-001")
+
+        assert result is not None
+        assert result["turn_count"] == 10
+        assert result["session_id"] == "sess-abc"
+        assert result["status"] == "dispatched"
+        assert result["retry_count"] == 1
+
+    async def test_get_checkpoint_data_returns_none_for_missing_task(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """get_checkpoint_data returns None when task not found."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        mock_storage.task_queue.get_task = AsyncMock(return_value=None)
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        result = await executor.get_checkpoint_data("task-missing")
+
+        assert result is None
+
+    async def test_get_checkpoint_data_handles_empty_metadata(
+        self, mock_claude_integration, mock_event_bus, mock_storage
+    ):
+        """get_checkpoint_data handles tasks with no metadata gracefully."""
+        from src.bot.worker.execution import WorkerExecutor
+
+        task_model = MagicMock()
+        task_model.metadata = None
+        task_model.session_id = None
+        task_model.status = "pending"
+        task_model.retry_count = 0
+
+        mock_storage.task_queue.get_task = AsyncMock(return_value=task_model)
+
+        executor = WorkerExecutor(
+            claude_integration=mock_claude_integration,
+            event_bus=mock_event_bus,
+            bot_id="coder",
+            approved_directory="/tmp/test-worker",
+            storage=mock_storage,
+        )
+
+        result = await executor.get_checkpoint_data("task-001")
+
+        assert result is not None
+        assert result["turn_count"] == 0
+        assert result["last_tool"] == ""

@@ -9,7 +9,7 @@ Finalized with session_id from ClaudeResponse for Phase 4 checkpoint resume.
 
 import asyncio
 import json
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import structlog
 
@@ -146,3 +146,38 @@ class CheckpointManager:
                 "Checkpoint flush failed",
                 task_id=self._task_id,
             )
+
+    async def get_checkpoint_data(self) -> Optional[Dict[str, Any]]:
+        """Read current checkpoint data from the database.
+
+        Returns:
+            Dict with turn_count, last_tool, files_modified, session_id,
+            or None if no checkpoint data found.
+        """
+        try:
+            async with self._repo.db.get_connection() as conn:
+                cursor = await conn.execute(
+                    "SELECT session_id, metadata FROM task_queue_items "
+                    "WHERE id = ? AND bot_id = ?",
+                    (self._task_id, self._bot_id),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    return None
+
+                session_id = row[0]
+                metadata_json = row[1]
+                metadata = json.loads(metadata_json) if metadata_json else {}
+
+                return {
+                    "turn_count": metadata.get("turn_count", 0),
+                    "last_tool": metadata.get("last_tool", ""),
+                    "files_modified": metadata.get("files_modified", []),
+                    "session_id": session_id,
+                }
+        except Exception:
+            logger.exception(
+                "Failed to read checkpoint data",
+                task_id=self._task_id,
+            )
+            return None

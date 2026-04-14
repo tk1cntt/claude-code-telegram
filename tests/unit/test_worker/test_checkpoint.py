@@ -135,3 +135,68 @@ class TestCheckpointManager:
             task_queue_repo=MagicMock(),
         )
         assert checkpoint._flush_interval == 5
+
+    async def test_get_checkpoint_data_returns_checkpoint(
+        self, mock_repo: MagicMock
+    ) -> None:
+        mock_cursor = AsyncMock()
+        import json as _json
+
+        metadata = {"turn_count": 7, "last_tool": "Write", "files_modified": ["a.py"]}
+        mock_cursor.fetchone = AsyncMock(
+            return_value=("sess_abc", _json.dumps(metadata))
+        )
+
+        mock_conn = AsyncMock()
+        mock_conn.__aenter__ = AsyncMock(return_value=mock_conn)
+        mock_conn.__aexit__ = AsyncMock(return_value=False)
+        mock_conn.execute = AsyncMock(return_value=mock_cursor)
+        mock_repo.db.get_connection.return_value = mock_conn
+
+        checkpoint = CheckpointManager(
+            task_id="task_001",
+            task_queue_repo=mock_repo,
+            bot_id="coder",
+        )
+
+        result = await checkpoint.get_checkpoint_data()
+
+        assert result is not None
+        assert result["turn_count"] == 7
+        assert result["last_tool"] == "Write"
+        assert result["session_id"] == "sess_abc"
+        mock_cursor.fetchone.assert_called_once()
+
+    async def test_get_checkpoint_data_returns_none_when_no_row(
+        self, mock_repo: MagicMock
+    ) -> None:
+        mock_conn = AsyncMock()
+        mock_conn.__aenter__ = AsyncMock(return_value=mock_conn)
+        mock_conn.__aexit__ = AsyncMock(return_value=False)
+        mock_conn.fetchone = AsyncMock(return_value=None)
+        mock_repo.db.get_connection.return_value = mock_conn
+
+        checkpoint = CheckpointManager(
+            task_id="task_001",
+            task_queue_repo=mock_repo,
+        )
+
+        result = await checkpoint.get_checkpoint_data()
+
+        assert result is None
+
+    async def test_get_checkpoint_data_never_raises_on_db_error(
+        self, mock_repo: MagicMock
+    ) -> None:
+        mock_conn = AsyncMock()
+        mock_conn.__aenter__ = AsyncMock(side_effect=Exception("DB gone"))
+        mock_conn.__aexit__ = AsyncMock(return_value=False)
+        mock_repo.db.get_connection.return_value = mock_conn
+
+        checkpoint = CheckpointManager(
+            task_id="task_001",
+            task_queue_repo=mock_repo,
+        )
+
+        result = await checkpoint.get_checkpoint_data()
+        assert result is None

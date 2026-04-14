@@ -28,6 +28,12 @@ if TYPE_CHECKING:
 logger = structlog.get_logger()
 
 
+class TaskCancelledError(Exception):
+    """Raised when an active task is cancelled for recovery."""
+
+    pass
+
+
 class HeartbeatTimeoutError(Exception):
     """Raised when a task goes silent for longer than the heartbeat threshold."""
 
@@ -81,6 +87,74 @@ class WorkerExecutor:
         self._task_queue_repo: TaskQueueRepository = storage.task_queue
         self._last_activity: float = time.monotonic()
         self._worker_bot = worker_bot
+        # Active execution tasks: task_id -> asyncio.Task
+        self._active_execution_tasks: Dict[str, asyncio.Task] = {}
+        # Tasks being cancelled for recovery (skip failure event)
+        self._cancelling_tasks: set = set()
+
+    async def cancel_active_task(self, task_id: str) -> bool:
+        """Cancel a running task by task_id.
+
+        Called by RecoveryManager before re-dispatching a retry to ensure
+        the old Claude CLI process is killed and no orphaned processes remain.
+
+        Args:
+            task_id: The task to cancel.
+
+        Returns:
+            True if a task was found and cancelled, False otherwise.
+        """
+        exec_task = self._active_execution_tasks.pop(task_id, None)
+        if exec_task is None:
+            logger.debug(
+                "No active task to cancel",
+                task_id=task_id,
+                bot_id=self._bot_id,
+            )
+            return False
+
+        if not exec_task.done():
+            # Mark as cancelling so execute() skips failure event
+            self._cancelling_tasks.add(task_id)
+            exec_task.cancel()
+            logger.info(
+                "Active task cancellation requested for recovery",
+                task_id=task_id,
+                bot_id=self._bot_id,
+            )
+        return True
+
+    async def get_checkpoint_data(
+        self, task_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """Read checkpoint data for a task from the persistent queue.
+
+        Returns metadata dict containing turn_count, last_tool,
+        files_modified, and session_id — used by RecoveryManager to
+        decide whether checkpoint resume is viable.
+
+        Args:
+            task_id: The task to read checkpoint data for.
+
+        Returns:
+            Dict with checkpoint data, or None if task not found.
+        """
+        task = await self._task_queue_repo.get_task(
+            task_id, bot_id=self._bot_id
+        )
+        if task is None:
+            return None
+
+        metadata = task.metadata or {}
+        checkpoint: Dict[str, Any] = {
+            "turn_count": metadata.get("turn_count", 0),
+            "last_tool": metadata.get("last_tool", ""),
+            "files_modified": metadata.get("files_modified", []),
+            "session_id": task.session_id,
+            "status": task.status,
+            "retry_count": task.retry_count,
+        }
+        return checkpoint
 
     async def execute(self, task_data: dict) -> None:
         """Execute a single task with timeout and concurrency control.
@@ -119,12 +193,16 @@ class WorkerExecutor:
             )
             return
 
+        # Recovery metadata: session_id and force_new from retry dispatch
+        session_id = task_data.get("session_id")
+        force_new = task_data.get("force_new", True)
+
         # Status reporter state (shared with TaskStatusReporter via dict reference)
         status_state: Dict[str, Any] = {
             "phase": "starting",
             "tool_name": "",
             "files_modified": [],
-            "session_id": None,
+            "session_id": session_id,
             "task_id": task_id,
         }
 
@@ -143,6 +221,17 @@ class WorkerExecutor:
             await status_reporter.start()
 
         async with self._semaphore:
+            # Register in active tasks for Phase 4 recovery cancellation
+            exec_task = asyncio.current_task()
+            if exec_task is not None:
+                self._active_execution_tasks[task_id] = exec_task
+
+            if session_id and not force_new:
+                logger.info(
+                    "Resuming task from checkpoint",
+                    task_id=task_id,
+                    session_id=session_id,
+                )
             # Create CheckpointManager for Phase 4 checkpoint resume
             checkpoint_manager = CheckpointManager(
                 task_id=task_id,
@@ -154,7 +243,8 @@ class WorkerExecutor:
             try:
                 workdir = Path(self._approved_directory)
                 response = await self._run_with_status_updates(
-                    description, workdir, status_state, checkpoint_manager
+                    description, workdir, status_state, checkpoint_manager,
+                    session_id=session_id, force_new=force_new,
                 )
 
                 # Success path
@@ -181,6 +271,14 @@ class WorkerExecutor:
                     task_id=task_id,
                     bot_id=self._bot_id,
                 )
+
+            except TaskCancelledError:
+                logger.info(
+                    "Task cancelled for recovery",
+                    task_id=task_id,
+                    bot_id=self._bot_id,
+                )
+                # Do NOT publish TaskFailedEvent — recovery will re-dispatch
 
             except HeartbeatTimeoutError as e:
                 error_msg = (
@@ -228,7 +326,25 @@ class WorkerExecutor:
                         bot_id=self._bot_id,
                     )
                 )
+            except asyncio.CancelledError:
+                # Task was cancelled externally (e.g. by RecoveryManager)
+                if task_id in self._cancelling_tasks:
+                    logger.info(
+                        "Task cancelled for recovery — no failure event",
+                        task_id=task_id,
+                        bot_id=self._bot_id,
+                    )
+                else:
+                    logger.info(
+                        "Task cancelled",
+                        task_id=task_id,
+                        bot_id=self._bot_id,
+                    )
+                # Do NOT mark as failed or publish TaskFailedEvent
+                raise
             finally:
+                # Unregister from active execution tasks
+                self._active_execution_tasks.pop(task_id, None)
                 if status_reporter is not None:
                     await status_reporter.stop()
                 # Final checkpoint flush for any remaining buffered data
@@ -246,6 +362,8 @@ class WorkerExecutor:
         workdir: Path,
         status_state: Dict[str, Any],
         checkpoint_manager: Optional[CheckpointManager] = None,
+        session_id: Optional[str] = None,
+        force_new: bool = True,
     ) -> "ClaudeResponse":
         """Run task with dual-layer timeout and status state updates.
 
@@ -258,6 +376,9 @@ class WorkerExecutor:
 
         Updates status_state from streaming callback for TaskStatusReporter.
         Calls checkpoint_manager.capture() on each tool call if provided.
+
+        When session_id is provided and force_new=False, resumes from an
+        existing Claude CLI session (checkpoint resume).
 
         Returns:
             ClaudeResponse from the SDK execution.
@@ -284,7 +405,8 @@ class WorkerExecutor:
             # Layer 2: Hard ceiling via asyncio.wait_for
             response = await asyncio.wait_for(
                 self._run_task_with_callback(
-                    description, workdir, _on_stream_chunk
+                    description, workdir, _on_stream_chunk,
+                    session_id=session_id, force_new=force_new,
                 ),
                 timeout=self._max_total_timeout,
             )
@@ -364,6 +486,8 @@ class WorkerExecutor:
         description: str,
         workdir: Path,
         on_stream: Callable[[object], None],
+        session_id: Optional[str] = None,
+        force_new: bool = True,
     ) -> "ClaudeResponse":
         """Execute the task via ClaudeIntegration with a custom streaming callback.
 
@@ -371,6 +495,8 @@ class WorkerExecutor:
             description: Task description to send to Claude.
             workdir: Working directory for Claude Code execution.
             on_stream: Callback invoked on each streaming update.
+            session_id: Claude session ID for checkpoint resume (None for new).
+            force_new: Force a new session (False to resume existing session).
 
         Returns:
             ClaudeResponse from the SDK.
@@ -379,8 +505,8 @@ class WorkerExecutor:
             prompt=description,
             working_directory=workdir,
             user_id=0,
-            session_id=None,
-            force_new=True,
+            session_id=session_id,
+            force_new=force_new,
             on_stream=on_stream,
         )
 
