@@ -15,6 +15,7 @@ import structlog
 from telegram import InlineKeyboardMarkup
 
 from src.config.agent_profile import AgentProfile, AgentRegistry
+from src.config.skill_keywords import extract_skills_from_description
 
 from .task_queue import QueuedTask, TaskPriority, TaskQueue
 from .task_result import TaskResult
@@ -332,3 +333,120 @@ class TaskDispatcher:
             )
         except Exception as e:
             logger.error("Failed to notify user", error=str(e))
+
+    # --- Skill matching methods (two-tier: exact -> keyword -> least-loaded) ---
+
+    def _match_by_exact_skill(self, skill: str) -> List[str]:
+        """Find workers that have the exact skill required.
+
+        First tier of matching per D-01. Returns empty list if skill
+        is empty string or "any".
+
+        Args:
+            skill: The skill name to match exactly.
+
+        Returns:
+            List of worker IDs that have the specified skill.
+        """
+        if not skill or skill.lower() == "any":
+            logger.debug("No exact skill match requested", skill=skill)
+            return []
+
+        worker_ids = self._registry.find_workers_by_skill(skill)
+        logger.debug(
+            "Exact skill match",
+            skill=skill,
+            worker_count=len(worker_ids),
+            workers=worker_ids,
+        )
+        return worker_ids
+
+    def _match_by_keywords(self, description: str) -> List[str]:
+        """Find workers by extracting skills from task description keywords.
+
+        Second tier of matching per D-02. Uses the static keyword map
+        to parse the description and find workers with matching skills.
+        Returns deduplicated list of worker IDs.
+
+        Args:
+            description: The task description string.
+
+        Returns:
+            Deduplicated list of worker IDs matching extracted skills.
+        """
+        skills = extract_skills_from_description(description)
+        if not skills:
+            logger.debug("No skills extracted from description")
+            return []
+
+        all_workers: List[str] = []
+        for skill in skills:
+            workers = self._registry.find_workers_by_skill(skill)
+            all_workers.extend(workers)
+
+        # Deduplicate while preserving order
+        seen = set()
+        deduplicated = []
+        for w in all_workers:
+            if w not in seen:
+                seen.add(w)
+                deduplicated.append(w)
+
+        logger.debug(
+            "Keyword-based skill match",
+            extracted_skills=skills,
+            worker_count=len(deduplicated),
+            workers=deduplicated,
+        )
+        return deduplicated
+
+    def _select_least_loaded(self, worker_ids: List[str]) -> Optional[str]:
+        """Select the worker with the fewest active tasks.
+
+        Per D-14, least-loaded strategy: picks worker with lowest
+        active_count that is below max_concurrent_tasks. Per D-15,
+        ties broken alphabetically for determinism.
+
+        Args:
+            worker_ids: Candidate worker IDs to evaluate.
+
+        Returns:
+            The selected worker ID, or None if no workers available.
+        """
+        if not worker_ids:
+            return None
+
+        candidates: List[tuple[int, str]] = []
+
+        for worker_id in worker_ids:
+            profile = self._registry.get(worker_id)
+            if profile is None:
+                continue
+
+            active_count = self._queue.active_count()
+            if active_count >= profile.max_concurrent_tasks:
+                logger.debug(
+                    "Worker at capacity, excluded from least-loaded",
+                    worker_id=worker_id,
+                    active_count=active_count,
+                    max_concurrent=profile.max_concurrent_tasks,
+                )
+                continue
+
+            candidates.append((active_count, worker_id))
+
+        if not candidates:
+            logger.debug("No available workers for least-loaded selection")
+            return None
+
+        # Sort by active_count (ascending), then alphabetically for ties
+        candidates.sort(key=lambda x: (x[0], x[1]))
+        selected: str = candidates[0][1]
+
+        logger.info(
+            "Least-loaded worker selected",
+            worker_id=selected,
+            active_count=candidates[0][0],
+            candidates_count=len(candidates),
+        )
+        return selected
