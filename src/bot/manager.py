@@ -65,6 +65,7 @@ class BotManager:
         self._bot_tasks: Dict[str, asyncio.Task] = {}
         self._agent_registry = agent_registry
         self._persistent_queue = persistent_queue
+        self._task_dispatcher: Any = None
         # Worker executors keyed by bot_id, populated during _create_bot_instance
         self._worker_executors: Dict[str, Any] = {}
 
@@ -224,6 +225,7 @@ class BotManager:
             "project_threads_manager": None,
             "bot_id": bot_id,
             "persistent_queue": self._persistent_queue,
+            "task_dispatcher": self._task_dispatcher,
             "agent_registry": self._agent_registry,
         }
 
@@ -520,6 +522,18 @@ class BotManager:
         for bot in self._bot_instances.values():
             if "persistent_queue" in bot.deps:
                 bot.deps["persistent_queue"] = queue
+
+    def set_task_dispatcher(self, dispatcher: Any) -> None:
+        """Set the task dispatcher after initialization.
+
+        Used when dispatcher is created after BotManager but before
+        bot instances need access via context.bot_data.
+        """
+        self._task_dispatcher = dispatcher
+        # Update existing bot deps dict to include the dispatcher
+        for bot in self._bot_instances.values():
+            if "task_dispatcher" in bot.deps:
+                bot.deps["task_dispatcher"] = dispatcher
 
     def get_health_summary(self) -> str:
         """Return formatted text summary of all bot health statuses.

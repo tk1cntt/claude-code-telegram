@@ -330,6 +330,9 @@ async def _create_multi_bot_application(
             boss_chat_id=0,  # Set from first user message
         )
 
+        # Wire task_dispatcher into BotManager so it's available in bot_data
+        bot_manager.set_task_dispatcher(task_dispatcher)
+
         # Create ResultHandler and subscribe to events
         result_handler = ResultHandler(
             task_dispatcher=task_dispatcher,
