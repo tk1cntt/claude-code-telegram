@@ -77,7 +77,7 @@ Plans:
 | `src/storage/facade.py` | Thêm `task_queue` repository |
 | `src/boss/__init__.py` | Export `PersistentQueue` |
 | `src/boss/task_dispatcher.py` | Gọi `mark_dispatched` trên persistent queue |
-| `src/config/settings.py` | 7 Jira config fields |
+| `src/config/settings.py` 
 | `src/config/features.py` | `jira_enabled` property |
 | `src/events/types.py` | 4 task event types |
 
@@ -109,33 +109,46 @@ Plans:
 - [x] 02-02-PLAN.md — Worker lifecycle wiring, health monitoring, multi-bot startup integration (REQ-02, REQ-06, REQ-07)
 
 ### Phase 3: Status Reporting
-**Goal:** Real-time status tracking — Boss biết state của mỗi worker
+**Goal:** Real-time status tracking — Boss biết state của mỗi worker, user monitor qua Telegram
 **Depends on**: Phase 1, Phase 2
 **Requirements**: REQ-03
 **Success Criteria** (what must be TRUE):
-  1. Worker báo cáo status định kỳ cho Boss (idle, working, done, failed)
-  2. Boss có status dashboard — query `/status` thấy state mỗi worker
-  3. Status update real-time — Boss push status cho user khi có change
-  4. Status history — Boss lưu lịch sử state transitions
-**Plans**: TBD
+  1. Worker báo cáo status định kỳ cho Boss qua Telegram Bot API (mỗi 30s): `{task_id, phase, tool_name, files_modified, elapsed_seconds}`
+  2. Boss lưu status vào `task_status_history` table (SQLite) — query được lịch sử
+  3. User query `/task_status {task_id}` — Boss reply chi tiết task đang chạy
+  4. Khi task failed, user nhận notification với inline keyboard [🔄 Retry] [❌ Cancel] [📋 Details]
+  5. Status reporter crash KHÔNG làm task chính fail (independent asyncio.Task)
+  6. Dùng `edit_message_text` thay vì `send_message` để update status — tránh Telegram rate limit
 
-Plans:
-- [ ] TBD (run /gsd-plan-phase 3 to break down)
+**Design decision:** Incremental approach — Phase 3 (visibility) trước, Phase 4 (auto-recovery với checkpoint resume) sau. Xem `.planning/research/ARCH-REVIEW-task-monitoring-recovery.md` cho 4-step architectural review.
+
+**Phase 3A Plans:**
+- [ ] 03-01-PLAN.md — Migration 8 (task_status_history table), Migration 9 (session_id column), TaskStatusEvent, TaskStatusRepository
+- [ ] 03-02-PLAN.md — TaskStatusReporter (worker-side background task), streaming callback lưu session_id
+- [ ] 03-03-PLAN.md — BossTaskMonitor (subscribe status, lưu DB, detect anomaly), Telegram commands (/tasks, /task_status, /retry, /cancel)
+
+**Phase 3B Plans (extend Phase 3):**
+- [ ] 03-04-PLAN.md — Checkpoint persistence trong streaming callback, session_id lưu vào task_queue_items
 
 ### Phase 4: Recovery System
-**Goal:** Boss detect worker fail/stall và re-dispatch task
+**Goal:** Boss detect worker fail/stall, auto-retry với checkpoint resume từ Claude session
 **Depends on**: Phase 1, Phase 2, Phase 3
 **Requirements**: REQ-04
 **Success Criteria** (what must be TRUE):
-  1. Boss detect worker stall — không có heartbeat sau N giây
-  2. Boss detect worker failure — result báo lỗi hoặc timeout
-  3. Boss re-dispatch task tới worker khác (cùng skill)
-  4. Recovery log — Boss record mỗi lần fail/recovery
-  5. Max retry limit — không retry vô hạn (default: 3 lần)
-**Plans**: TBD
+  1. Boss detect worker stall — không có status update > 2 phút (anomaly detection từ Phase 3)
+  2. Boss detect worker failure — TaskFailedEvent từ EventBus
+  3. RecoveryManager đọc checkpoint: nếu có valid session_id → retry với `force_new=False, session_id=old`
+  4. Retry policy: max 3 lần, exponential backoff, progress validation (nếu không progress sau 5 turn → fallback force_new=True)
+  5. Task ID include attempt number để tránh race condition (`task_abc123_attempt1` vs `task_abc123_attempt2`)
+  6. Không có orphaned Claude CLI processes sau timeout/recovery
+  7. Recovery log — Boss record mỗi lần fail/recovery với reason, checkpoint data, outcome
 
-Plans:
-- [ ] TBD (run /gsd-plan-phase 4 to break down)
+**Design decision:** Checkpoint resume KHÔNG phải là primary recovery strategy. Claude CLI session có thể corrupt/expired. Luôn có fallback: no checkpoint → re-dispatch từ đầu. Xem `.planning/research/ARCH-REVIEW-task-monitoring-recovery.md` cho adversarial analysis.
+
+**Phase 4 Plans:**
+- [ ] 04-01-PLAN.md — RecoveryManager (boss-side), retry policy, attempt-based task IDs, race condition prevention
+- [ ] 04-02-PLAN.md — WorkerExecutor resume support: `_run_with_resume()`, session_id validation, progress checkpoint
+- [ ] 04-03-PLAN.md — Orphaned CLI process cleanup, SQLite write contention mitigation, chaos testing
 
 ### Phase 5: Skill Routing
 **Goal:** Boss match task với worker skill, fallback handling

@@ -15,6 +15,7 @@ from .models import (
     MessageModel,
     SessionModel,
     TaskQueueItemModel,
+    TaskStatusHistoryModel,
     ToolUsageModel,
     UserModel,
 )
@@ -26,6 +27,7 @@ from .repositories import (
     ProjectThreadRepository,
     SessionRepository,
     TaskQueueRepository,
+    TaskStatusRepository,
     ToolUsageRepository,
     UserRepository,
 )
@@ -48,6 +50,7 @@ class Storage:
         self.costs = CostTrackingRepository(self.db_manager)
         self.analytics = AnalyticsRepository(self.db_manager)
         self.task_queue = TaskQueueRepository(self.db_manager)
+        self.task_status = TaskStatusRepository(self.db_manager)
 
     async def initialize(self):
         """Initialize storage system."""

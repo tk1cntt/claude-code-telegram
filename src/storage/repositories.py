@@ -20,6 +20,7 @@ from .models import (
     ProjectThreadModel,
     SessionModel,
     TaskQueueItemModel,
+    TaskStatusHistoryModel,
     ToolUsageModel,
     UserModel,
 )
@@ -903,8 +904,8 @@ class TaskQueueRepository:
                     description, skill_required, priority, status,
                     worker_bot_id, callback_chat_id, timeout_seconds,
                     max_retries, retry_count, source, jira_issue_key,
-                    jira_synced, result, metadata, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    jira_synced, session_id, result, metadata, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task.id,
@@ -924,6 +925,7 @@ class TaskQueueRepository:
                     task.source,
                     task.jira_issue_key,
                     int(task.jira_synced),
+                    task.session_id,
                     result_json,
                     metadata_json,
                     task.created_at or datetime.now(UTC),
@@ -1157,3 +1159,129 @@ class TaskQueueRepository:
             )
             rows = await cursor.fetchall()
             return [TaskQueueItemModel.from_row(row) for row in rows]
+
+
+class TaskStatusRepository:
+    """Task status history data access."""
+
+    def __init__(self, db_manager: DatabaseManager):
+        """Initialize repository."""
+        self.db = db_manager
+
+    async def insert(self, status: TaskStatusHistoryModel) -> int:
+        """Insert a status history record."""
+        async with self.db.get_connection() as conn:
+            files_json = (
+                json.dumps(status.files_modified) if status.files_modified else None
+            )
+            cursor = await conn.execute(
+                """
+                INSERT INTO task_status_history
+                (task_id, worker_bot_id, phase, tool_name, files_modified,
+                 elapsed_seconds, session_id, timestamp, bot_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    status.task_id,
+                    status.worker_bot_id,
+                    status.phase,
+                    status.tool_name,
+                    files_json,
+                    status.elapsed_seconds,
+                    status.session_id,
+                    status.timestamp,
+                    status.bot_id,
+                ),
+            )
+            await conn.commit()
+            return cursor.lastrowid or 0
+
+    async def get_by_task_id(
+        self, task_id: str, limit: int = 50, bot_id: str = "default"
+    ) -> List[TaskStatusHistoryModel]:
+        """Get status history for a task."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_status_history
+                WHERE task_id = ? AND bot_id = ?
+                ORDER BY timestamp DESC
+                LIMIT ?
+                """,
+                (task_id, bot_id, limit),
+            )
+            rows = await cursor.fetchall()
+            return [TaskStatusHistoryModel.from_row(row) for row in rows]
+
+    async def get_latest(
+        self, task_id: str, bot_id: str = "default"
+    ) -> Optional[TaskStatusHistoryModel]:
+        """Get the most recent status for a task."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_status_history
+                WHERE task_id = ? AND bot_id = ?
+                ORDER BY timestamp DESC
+                LIMIT 1
+                """,
+                (task_id, bot_id),
+            )
+            row = await cursor.fetchone()
+            return TaskStatusHistoryModel.from_row(row) if row else None
+
+    async def get_active_tasks_status(
+        self, bot_id: str = "default"
+    ) -> Dict[str, TaskStatusHistoryModel]:
+        """Get latest status for each distinct task_id."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT tsh.* FROM task_status_history tsh
+                INNER JOIN (
+                    SELECT task_id, MAX(timestamp) as max_ts
+                    FROM task_status_history
+                    WHERE bot_id = ?
+                    GROUP BY task_id
+                ) latest ON tsh.task_id = latest.task_id AND tsh.timestamp = latest.max_ts
+                WHERE tsh.bot_id = ?
+                """,
+                (bot_id, bot_id),
+            )
+            rows = await cursor.fetchall()
+            return {
+                row["task_id"]: TaskStatusHistoryModel.from_row(row)
+                for row in rows
+            }
+
+    async def cleanup_before(
+        self, before_ts: datetime, bot_id: str = "default"
+    ) -> int:
+        """Delete status records older than the given timestamp."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                DELETE FROM task_status_history
+                WHERE timestamp < ? AND bot_id = ?
+                """,
+                (before_ts.isoformat(), bot_id),
+            )
+            await conn.commit()
+            return cursor.rowcount
+
+    async def get_recent_all(
+        self, limit: int = 50, bot_id: str = "default"
+    ) -> List[TaskStatusHistoryModel]:
+        """Get most recent status entries across all tasks."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_status_history
+                WHERE bot_id = ?
+                ORDER BY timestamp DESC
+                LIMIT ?
+                """,
+                (bot_id, limit),
+            )
+            rows = await cursor.fetchall()
+            return [TaskStatusHistoryModel.from_row(row) for row in rows]

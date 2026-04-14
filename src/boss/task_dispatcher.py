@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 import structlog
+from telegram import InlineKeyboardMarkup
 
 from src.config.agent_profile import AgentProfile, AgentRegistry
 
@@ -312,7 +313,11 @@ class TaskDispatcher:
         )
         logger.warning("Task timed out", task_id=task_id)
 
-    async def _notify_user(self, message: str) -> None:
+    async def _notify_user(
+        self,
+        message: str,
+        reply_markup: Optional[InlineKeyboardMarkup] = None,
+    ) -> None:
         """Send a notification message to the user via the boss bot."""
         try:
             boss_bot = self._bot_manager.get_bot("boss")
@@ -323,6 +328,7 @@ class TaskDispatcher:
             await boss_bot.app.bot.send_message(
                 chat_id=self._boss_chat_id,
                 text=message,
+                reply_markup=reply_markup,
             )
         except Exception as e:
             logger.error("Failed to notify user", error=str(e))

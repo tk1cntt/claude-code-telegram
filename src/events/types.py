@@ -99,3 +99,17 @@ class TaskFailedEvent(Event):
     worker_bot_id: str = ""
     error: str = ""
     bot_id: str = "default"
+
+
+@dataclass
+class TaskStatusEvent(Event):
+    """Worker reported task status update."""
+
+    task_id: str = ""
+    worker_bot_id: str = ""
+    phase: str = ""
+    tool_name: str = ""
+    files_modified: List[str] = field(default_factory=list)
+    elapsed_seconds: float = 0.0
+    session_id: Optional[str] = None
+    bot_id: str = "default"

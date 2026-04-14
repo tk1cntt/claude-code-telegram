@@ -6,7 +6,7 @@ Using dataclasses for simplicity and type safety.
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
@@ -340,6 +340,7 @@ class TaskQueueItemModel:
     source: str = "telegram"
     jira_issue_key: Optional[str] = None
     jira_synced: bool = False
+    session_id: Optional[str] = None
     result: Optional[Dict[str, Any]] = None
     metadata: Optional[Dict[str, Any]] = None
     created_at: Optional[datetime] = None
@@ -376,4 +377,42 @@ class TaskQueueItemModel:
 
         data["jira_synced"] = bool(data.get("jira_synced", False))
 
+        return cls(**data)
+
+
+@dataclass
+class TaskStatusHistoryModel:
+    """Task status history snapshot."""
+
+    task_id: str
+    worker_bot_id: str
+    phase: str
+    timestamp: datetime
+    bot_id: str = "default"
+    id: Optional[int] = None
+    tool_name: str = ""
+    files_modified: Optional[List[str]] = None
+    elapsed_seconds: float = 0.0
+    session_id: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary."""
+        data = asdict(self)
+        if data["timestamp"]:
+            data["timestamp"] = data["timestamp"].isoformat()
+        if data["files_modified"]:
+            data["files_modified"] = json.dumps(data["files_modified"])
+        return data
+
+    @classmethod
+    def from_row(cls, row: aiosqlite.Row) -> "TaskStatusHistoryModel":
+        """Create from database row."""
+        data = dict(row)
+        data["timestamp"] = _parse_datetime(data.get("timestamp"))
+        val = data.get("files_modified")
+        if val and isinstance(val, str):
+            try:
+                data["files_modified"] = json.loads(val)
+            except (json.JSONDecodeError, TypeError):
+                data["files_modified"] = None
         return cls(**data)
