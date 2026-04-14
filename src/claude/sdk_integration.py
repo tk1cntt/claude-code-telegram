@@ -622,9 +622,12 @@ class ClaudeSDKManager:
                     mcp_config_path=str(self.config.mcp_config_path),
                 )
 
-            # Register PreToolUse hook for AskUserQuestion if we have
-            # Telegram context — intercepts the tool call and routes
-            # questions through Telegram inline keyboards.
+            # Build PreToolUse hooks list — accumulate all applicable hooks
+            # then assign once at the end. Never override a prior assignment.
+            pre_tool_hooks: List[Any] = []
+
+            # AskUserQuestion hook — intercept tool calls and route through
+            # Telegram inline keyboards when we have Telegram context.
             if telegram_context is not None and not plan_mode:
                 from ..bot.features.interactive_questions import (
                     TelegramContext,
@@ -643,35 +646,27 @@ class ClaudeSDKManager:
                     tg_ctx = telegram_context
 
                 ask_hook = make_ask_user_hook(tg_ctx)
-                pre_tool_hooks: List[Any] = [
+                pre_tool_hooks.append(
                     HookMatcher(
                         matcher="AskUserQuestion",
                         hooks=[ask_hook],
                     )
-                ]
-                if delegate_task_hook is not None:
-                    pre_tool_hooks.append(
-                        HookMatcher(
-                            matcher="delegate_task",
-                            hooks=[delegate_task_hook],
-                        )
-                    )
-                options.hooks = {"PreToolUse": pre_tool_hooks}
+                )
                 logger.info("AskUserQuestion hook registered for Telegram")
-                if delegate_task_hook is not None:
-                    logger.info("delegate_task hook registered for non-blocking worker delegation")
 
-            # Register delegate_task hook even without telegram_context
-            if delegate_task_hook is not None and telegram_context is None:
-                options.hooks = {
-                    "PreToolUse": [
-                        HookMatcher(
-                            matcher="delegate_task",
-                            hooks=[delegate_task_hook],
-                        )
-                    ],
-                }
+            # delegate_task hook — non-blocking worker delegation
+            if delegate_task_hook is not None:
+                pre_tool_hooks.append(
+                    HookMatcher(
+                        matcher="delegate_task",
+                        hooks=[delegate_task_hook],
+                    )
+                )
                 logger.info("delegate_task hook registered for non-blocking worker delegation")
+
+            # Assign hooks only if at least one was registered
+            if pre_tool_hooks:
+                options.hooks = {"PreToolUse": pre_tool_hooks}
 
             # Wire can_use_tool callback for preventive tool validation
             # Skip entirely when SAFE_MODE=off
