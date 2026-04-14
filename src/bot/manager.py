@@ -44,6 +44,7 @@ class BotManager:
         storage: Storage,
         bot_settings_list: Optional[List[Settings]] = None,
         agent_registry: Optional[Any] = None,
+        persistent_queue: Optional[Any] = None,
     ) -> None:
         """Initialize BotManager with config references.
 
@@ -54,6 +55,7 @@ class BotManager:
             bot_settings_list: Optional per-bot Settings list. If None,
                 created from multi_config + global_settings.
             agent_registry: AgentRegistry for worker discovery.
+            persistent_queue: PersistentQueue for task delegation.
         """
         self.multi_config = multi_config
         self.global_settings = global_settings
@@ -62,6 +64,7 @@ class BotManager:
         self._bot_instances: Dict[str, ClaudeCodeBot] = {}
         self._bot_tasks: Dict[str, asyncio.Task] = {}
         self._agent_registry = agent_registry
+        self._persistent_queue = persistent_queue
         # Worker executors keyed by bot_id, populated during _create_bot_instance
         self._worker_executors: Dict[str, Any] = {}
 
@@ -220,6 +223,8 @@ class BotManager:
             "project_registry": None,
             "project_threads_manager": None,
             "bot_id": bot_id,
+            "persistent_queue": self._persistent_queue,
+            "agent_registry": self._agent_registry,
         }
 
         # Worker mode setup for non-boss bots (flag only — actual setup after bot creation)

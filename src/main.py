@@ -288,21 +288,14 @@ async def _create_multi_bot_application(
     )
     event_security.register()
 
-    # Create BotManager with AgentRegistry for worker discovery
-    from src.bot.manager import BotManager
-    from src.config.agent_profile import load_agent_profiles
-
-    agent_registry = load_agent_profiles()
-
-    bot_manager = BotManager(
-        multi_config, global_settings, storage, agent_registry=agent_registry,
-    )
-
     # Boss-side components: PersistentQueue, TaskDispatcher, ResultHandler
     # (WorkerExecutors are created per-bot inside BotManager._create_bot_instance)
     from src.boss.persistent_queue import PersistentQueue
     from src.boss.result_handler import ResultHandler
     from src.boss.task_dispatcher import TaskDispatcher
+    from src.config.agent_profile import load_agent_profiles
+
+    agent_registry = load_agent_profiles()
 
     persistent_queue = None
     task_dispatcher = None
@@ -336,6 +329,15 @@ async def _create_multi_bot_application(
             "Boss-side worker components initialized",
             worker_count=len(agent_registry.get_workers()),
         )
+
+    # Create BotManager with AgentRegistry for worker discovery
+    from src.bot.manager import BotManager
+
+    bot_manager = BotManager(
+        multi_config, global_settings, storage,
+        agent_registry=agent_registry,
+        persistent_queue=persistent_queue,
+    )
 
     # Create a single ClaudeIntegration for the shared agent handler
     session_storage = SQLiteSessionStorage(storage.db_manager)
