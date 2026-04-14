@@ -620,6 +620,47 @@ class TaskDispatcher:
         )
         return selected
 
+    # --- DB persistence helper ---
+
+    async def _enqueue_task_model(
+        self, task: QueuedTask, parent_task_id: Optional[str]
+    ) -> None:
+        """Insert parent task into the persistent queue (DB + in-memory).
+
+        Required before creating subtasks because the FK constraint
+        parent_task_id REFERENCES task_queue_items(id) requires the parent
+        to exist in the database first.
+
+        Args:
+            task: The QueuedTask to persist.
+            parent_task_id: Parent task ID for subtasks, None for parent tasks.
+        """
+        from src.storage.models import TaskQueueItemModel
+
+        model = TaskQueueItemModel(
+            id=task.task_id,
+            bot_id=self._bot_id,
+            parent_task_id=parent_task_id,
+            subtask_order=0,
+            task_type=task.type,
+            description=task.description,
+            skill_required=task.skill_required,
+            priority=int(task.priority),
+            status="pending",
+            callback_chat_id=str(task.callback_chat_id),
+            timeout_seconds=task.timeout_seconds,
+            metadata=task.metadata if task.metadata else None,
+            source=task.metadata.get("source", "telegram") if task.metadata else "telegram",
+        )
+        await self._queue._repo.enqueue(model)
+        # Also add to in-memory queue
+        await self._queue._queue.put(task)
+        logger.info(
+            "Parent task persisted to DB",
+            task_id=task.task_id,
+            parent_task_id=parent_task_id,
+        )
+
     # --- Multi-skill sequential dispatch ---
 
     async def _dispatch_multi_skill(self, task: QueuedTask) -> None:
@@ -693,6 +734,10 @@ class TaskDispatcher:
             return
 
         # Create and enqueue subtasks for matched skills
+        # First, ensure the parent task exists in the persistent queue
+        # (required for the FK constraint on parent_task_id)
+        await self._enqueue_task_model(task, parent_task_id=None)
+
         for i, (skill, worker_id) in enumerate(matched_skills):
             subtask = QueuedTask(
                 task_id=f"{task.task_id}_sub_{skill}",
