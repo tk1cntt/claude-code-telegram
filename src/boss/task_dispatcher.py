@@ -53,6 +53,7 @@ class TaskDispatcher:
         bot_manager: Any,  # BotManager — avoid circular import
         boss_chat_id: int,
         worker_executors: Optional[Dict[str, Any]] = None,
+        bot_id: str = "boss",
     ) -> None:
         self._queue = task_queue
         self._registry = agent_registry
@@ -64,6 +65,7 @@ class TaskDispatcher:
         )
         self._running = False
         self._dispatch_task: Optional[asyncio.Task] = None
+        self._bot_id = bot_id
 
     async def start(self) -> None:
         """Start the dispatch loop."""
