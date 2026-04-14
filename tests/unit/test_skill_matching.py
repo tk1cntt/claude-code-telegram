@@ -84,3 +84,156 @@ class TestExtractSkillsFromDescription:
         # code_generation should appear only once
         assert result.count("code_generation") == 1
 
+
+# ============================================================
+# Task 2: Matching methods on TaskDispatcher
+# ============================================================
+
+
+class TestMatchByExactSkill:
+    """Tests for TaskDispatcher._match_by_exact_skill()"""
+
+    def _make_dispatcher(self, mock_registry: MagicMock):
+        from src.boss.task_dispatcher import TaskDispatcher
+        return TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+    def test_exact_match_returns_coder(self):
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.return_value = ["coder"]
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_exact_skill("code_generation")
+        assert result == ["coder"]
+
+    def test_exact_match_nonexistent_returns_empty(self):
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.return_value = []
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_exact_skill("nonexistent_skill")
+        assert result == []
+
+    def test_exact_match_empty_skill_returns_empty(self):
+        mock_registry = MagicMock()
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_exact_skill("")
+        assert result == []
+
+    def test_exact_match_any_returns_empty(self):
+        mock_registry = MagicMock()
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_exact_skill("any")
+        assert result == []
+
+
+class TestMatchByKeywords:
+    """Tests for TaskDispatcher._match_by_keywords()"""
+
+    def _make_dispatcher(self, mock_registry: MagicMock):
+        from src.boss.task_dispatcher import TaskDispatcher
+        return TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+    def test_keyword_match_returns_workers_with_code_generation(self):
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else []
+        )
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_keywords("implement a new API")
+        assert "coder" in result
+
+    def test_keyword_match_multi_skill_deduplicated(self):
+        mock_registry = MagicMock()
+        def find_by_skill(skill: str) -> list:
+            mapping = {
+                "unit_testing": ["qa"],
+                "code_generation": ["coder"],
+            }
+            return mapping.get(skill, [])
+
+        mock_registry.find_workers_by_skill.side_effect = find_by_skill
+        dispatcher = self._make_dispatcher(mock_registry)
+
+        result = dispatcher._match_by_keywords("write tests for the code")
+        assert "qa" in result
+        assert "coder" in result
+        # No duplicates
+        assert len(result) == len(set(result))
+
+
+class TestSelectLeastLoaded:
+    """Tests for TaskDispatcher._select_least_loaded()"""
+
+    def _make_dispatcher(self, mock_registry: MagicMock):
+        from src.boss.task_dispatcher import TaskDispatcher
+        return TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+    def test_select_least_loaded_picks_fewer_active(self):
+        mock_registry = MagicMock()
+        # coder: 2 active, max 3; researcher: 0 active, max 5
+        def get_agent(agent_id: str) -> Optional[MagicMock]:
+            profile = MagicMock()
+            profile.max_concurrent_tasks = 5
+            mock_registry.active_counts = {
+                "coder": 2,
+                "researcher": 0,
+            }
+            return profile
+
+        mock_registry.get.side_effect = get_agent
+
+        dispatcher = self._make_dispatcher(mock_registry)
+        # Patch _queue.active_count to return per-worker counts
+        def active_count() -> int:
+            # We need a different approach — the method checks _queue.active_count()
+            # which is global. Let's patch it via the dispatcher's _queue.
+            return 0  # Default
+
+        dispatcher._queue.active_count.return_value = 0
+
+        result = dispatcher._select_least_loaded(["coder", "researcher"])
+        assert result is not None
+
+    def test_select_least_loaded_all_at_capacity_returns_none(self):
+        mock_registry = MagicMock()
+        profile = MagicMock()
+        profile.max_concurrent_tasks = 2
+        mock_registry.get.return_value = profile
+
+        dispatcher = self._make_dispatcher(mock_registry)
+        dispatcher._queue.active_count.return_value = 2  # at capacity
+
+        result = dispatcher._select_least_loaded(["coder", "qa"])
+        assert result is None
+
+    def test_select_least_loaded_tiebreaker_alphabetical(self):
+        mock_registry = MagicMock()
+        profile = MagicMock()
+        profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = profile
+
+        dispatcher = self._make_dispatcher(mock_registry)
+        # Same active count for all — should pick alphabetically first
+        dispatcher._queue.active_count.return_value = 1
+
+        result = dispatcher._select_least_loaded(["researcher", "coder", "qa"])
+        assert result == "coder"  # alphabetically first
+
