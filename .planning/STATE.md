@@ -21,7 +21,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 05 — Skill Routing
+**Current focus:** Phase 06 — Audit + Observability
 
 ## Current Position
 

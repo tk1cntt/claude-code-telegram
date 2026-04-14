@@ -224,7 +224,7 @@ Phases execute in numeric order: 01 -> 01b -> 02 -> 03 -> 04 -> 05 -> 06 -> 07
 | REQ-06: Agent lifecycle | Phase 2 | Complete |
 | REQ-07: Structured results | Phase 2 | Complete |
 | REQ-08: Timeout handling | Phase 01 | Complete |
-| REQ-09: Skill routing | Phase 5 | Pending |
+| REQ-09: Skill routing | Phase 5 | **Complete** |
 | REQ-10: Audit log | Phase 6 | Pending |
 | REQ-11: Persistent task queue | Phase 01b | Complete |
 | REQ-12: Jira Cloud sync | Phase 01b | Complete |
