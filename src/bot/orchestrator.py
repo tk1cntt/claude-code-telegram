@@ -767,7 +767,7 @@ class MessageOrchestrator:
                 bot_id=bot_id,
             )
 
-    async def agentic_skills(
+    async def _agentic_skills_legacy(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """List available Claude Code skills (global + project-local)."""
