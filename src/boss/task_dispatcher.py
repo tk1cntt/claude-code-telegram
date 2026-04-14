@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 import structlog
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.config.agent_profile import AgentProfile, AgentRegistry
 from src.config.skill_keywords import extract_skills_from_description
@@ -84,42 +84,32 @@ class TaskDispatcher:
         """Dispatch a single task to an appropriate worker.
 
         Selection strategy:
-        1. Find workers with matching skill
-        2. Fallback to any available worker
-        3. Check availability (active_count < max_concurrent_tasks)
-        4. Check authorization (can_dispatch_to)
+        1. Select worker via skill matching (exact -> keyword -> least-loaded)
+        2. If no match: fallback notification to user
+        3. Check authorization (can_dispatch_to)
+        4. Check availability (active_count < max_concurrent_tasks)
         5. Direct dispatch via WorkerExecutor if available, else Telegram sendMessage
         """
-        skill = task.skill_required
-        worker_ids: List[str] = self._registry.find_workers_by_skill(skill)
+        worker_id = await self._select_worker(task)
 
-        if not worker_ids:
-            logger.warning(
-                "No workers with exact skill match, falling back to any worker",
-                skill=skill,
-            )
-            worker_ids = list(self._registry.get_workers().keys())
-
-        if not worker_ids:
-            await self._notify_user(
-                "\u274c No workers available for task."
-            )
-            self._queue.mark_failed(task.task_id)
+        if worker_id is None:
+            # No matching worker — notify user with fallback options
+            await self._notify_fallback(task)
             return
 
         # Try each worker until one accepts
         dispatched = False
-        for worker_id in worker_ids:
-            profile = self._registry.get(worker_id)
+        for candidate_id in [worker_id]:
+            profile = self._registry.get(candidate_id)
             if profile is None:
                 continue
 
             # Check authorization: Boss must be allowed to dispatch to this worker
             boss_profile = self._registry.get("boss")
-            if boss_profile and not boss_profile.can_dispatch(worker_id):
+            if boss_profile and not boss_profile.can_dispatch(candidate_id):
                 logger.warning(
                     "Boss not authorized to dispatch to worker",
-                    worker_id=worker_id,
+                    worker_id=candidate_id,
                 )
                 continue
 
@@ -128,32 +118,32 @@ class TaskDispatcher:
             if active_count >= profile.max_concurrent_tasks:
                 logger.debug(
                     "Worker at capacity, skipping",
-                    worker_id=worker_id,
+                    worker_id=candidate_id,
                     active_count=active_count,
                     max_concurrent=profile.max_concurrent_tasks,
                 )
                 continue
 
             # Prefer direct dispatch if WorkerExecutor available
-            worker_executor = self._bot_manager.get_worker_executor(worker_id)
+            worker_executor = self._bot_manager.get_worker_executor(candidate_id)
             if worker_executor is not None:
-                success = await self._direct_dispatch(task, worker_id, worker_executor)
+                success = await self._direct_dispatch(task, candidate_id, worker_executor)
             else:
                 # Fallback: sendMessage via Telegram
-                success = await self._send_task_message(task, worker_id)
+                success = await self._send_task_message(task, candidate_id)
 
             if success:
                 self._queue.mark_active(task.task_id)
                 # Persist dispatch state if using persistent queue
                 if hasattr(self._queue, "mark_dispatched"):
-                    await self._queue.mark_dispatched(task.task_id, worker_id)
+                    await self._queue.mark_dispatched(task.task_id, candidate_id)
                 self._timeout_manager.start_timeout(
                     task.task_id, task.timeout_seconds
                 )
                 logger.info(
                     "Task dispatched",
                     task_id=task.task_id,
-                    worker_id=worker_id,
+                    worker_id=candidate_id,
                     mode="direct" if worker_executor else "telegram",
                 )
                 dispatched = True
@@ -333,6 +323,97 @@ class TaskDispatcher:
             )
         except Exception as e:
             logger.error("Failed to notify user", error=str(e))
+
+    # --- Skill routing: _select_worker chain + fallback ---
+
+    async def _select_worker(self, task: QueuedTask) -> Optional[str]:
+        """Select a worker for the task using two-tier matching.
+
+        Per D-18, chain: exact match -> keyword match -> None.
+        Per D-13, no graceful degradation (no fallback to any worker).
+
+        Args:
+            task: The queued task to match a worker for.
+
+        Returns:
+            Selected worker ID, or None if no match found.
+        """
+        # Tier 1: Exact skill match
+        if task.skill_required and task.skill_required.lower() != "any":
+            exact_workers = self._match_by_exact_skill(task.skill_required)
+            if exact_workers:
+                selected = self._select_least_loaded(exact_workers)
+                if selected:
+                    logger.info(
+                        "Worker selected via exact skill match",
+                        task_id=task.task_id,
+                        worker_id=selected,
+                        skill=task.skill_required,
+                    )
+                    return selected
+
+        # Tier 2: Keyword-based match
+        keyword_workers = self._match_by_keywords(task.description)
+        if keyword_workers:
+            selected = self._select_least_loaded(keyword_workers)
+            if selected:
+                logger.info(
+                    "Worker selected via keyword match",
+                    task_id=task.task_id,
+                    worker_id=selected,
+                    description_preview=task.description[:80],
+                )
+                return selected
+
+        # No match — per D-13, do NOT fall back to any worker
+        logger.warning(
+            "No worker found for task",
+            task_id=task.task_id,
+            skill_required=task.skill_required,
+        )
+        return None
+
+    async def _notify_fallback(self, task: QueuedTask) -> None:
+        """Notify user when no worker matches the task requirements.
+
+        Per D-09 and D-10, sends message with inline keyboard offering
+        [Queue task] and [Cancel] options. Per D-22, callback data
+        format: skill_queue:{task_id} and skill_cancel:{task_id}.
+
+        Args:
+            task: The task that could not be dispatched.
+        """
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    "Queue task",
+                    callback_data=f"skill_queue:{task.task_id}",
+                ),
+                InlineKeyboardButton(
+                    "Cancel",
+                    callback_data=f"skill_cancel:{task.task_id}",
+                ),
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
+        skill_info = (
+            f"skill '{task.skill_required}'"
+            if task.skill_required and task.skill_required != "any"
+            else "matching skills"
+        )
+
+        message = (
+            f"\u26a0\ufe0f No worker found with {skill_info} for task:\n"
+            f"{task.description[:200]}"
+        )
+
+        await self._notify_user(message, reply_markup=reply_markup)
+        logger.info(
+            "Fallback notification sent to user",
+            task_id=task.task_id,
+            skill_required=task.skill_required,
+        )
 
     # --- Skill matching methods (two-tier: exact -> keyword -> least-loaded) ---
 
