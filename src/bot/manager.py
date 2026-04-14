@@ -510,6 +510,17 @@ class BotManager:
 
     # --- Health reporting ---
 
+    def set_persistent_queue(self, queue: Any) -> None:
+        """Set the persistent queue after initialization.
+
+        Used when queue is created after BotManager but before task dispatch.
+        """
+        self._persistent_queue = queue
+        # Update existing bot deps dict to include the queue
+        for bot in self._bot_instances.values():
+            if "persistent_queue" in bot.deps:
+                bot.deps["persistent_queue"] = queue
+
     def get_health_summary(self) -> str:
         """Return formatted text summary of all bot health statuses.
 
