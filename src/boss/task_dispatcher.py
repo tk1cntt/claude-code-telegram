@@ -8,6 +8,7 @@ Star topology: Boss <-> Worker only. Workers cannot communicate directly.
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +26,21 @@ logger = structlog.get_logger()
 
 # Rate limit: max 1 dispatch per second (T-01-09 DoS mitigation)
 DISPATCH_INTERVAL_SECONDS = 1.0
+
+# Dispatch order for multi-skill subtasks per D-08.
+# Lower index = dispatched first.
+SKILL_DISPATCH_ORDER: List[str] = [
+    "code_generation",
+    "unit_testing",
+    "debugging",
+    "refactoring",
+    "documentation",
+    "web_research",
+    "architecture_review",
+    "code_review",
+    "integration_testing",
+    "bug_detection",
+]
 
 
 class TaskDispatcher:
@@ -531,3 +547,121 @@ class TaskDispatcher:
             candidates_count=len(candidates),
         )
         return selected
+
+    # --- Multi-skill sequential dispatch ---
+
+    async def _dispatch_multi_skill(self, task: QueuedTask) -> None:
+        """Dispatch a multi-skill task by splitting into sequential subtasks.
+
+        Per D-05 and D-06:
+        1. Extract skills from task description via keyword matching.
+        2. If no skills extracted, fall back to single dispatch (_select_worker).
+        3. For each skill, find matching worker and enqueue a subtask.
+        4. If no workers match ANY skill, call _notify_fallback.
+        5. If some skills match but not all, partial dispatch + warning.
+
+        Subtask dispatch order follows SKILL_DISPATCH_ORDER.
+        Per T-05-05, subtask count is capped at 10.
+
+        Args:
+            task: The queued task to potentially split into subtasks.
+        """
+        # If skill_required is explicit (not "any" or empty), use single dispatch
+        if task.skill_required and task.skill_required.lower() != "any":
+            worker_id = await self._select_worker(task)
+            if worker_id is None:
+                await self._notify_fallback(task)
+            return
+
+        # Extract all required skills from the description
+        skills = extract_skills_from_description(task.description)
+
+        if not skills:
+            # No skills extracted — fall back to single dispatch
+            worker_id = await self._select_worker(task)
+            if worker_id is None:
+                await self._notify_fallback(task)
+            return
+
+        # Cap subtask count (T-05-05 DoS mitigation)
+        max_subtasks = 10
+        if len(skills) > max_subtasks:
+            skills = skills[:max_subtasks]
+            logger.warning(
+                "Multi-skill task capped to max_subtasks",
+                task_id=task.task_id,
+                original_skill_count=len(skills),
+                capped_skill_count=max_subtasks,
+            )
+
+        # Sort skills by dispatch order (per D-08)
+        skill_order_map = {s: i for i, s in enumerate(SKILL_DISPATCH_ORDER)}
+        sorted_skills = sorted(skills, key=lambda s: skill_order_map.get(s, 999))
+
+        # Find workers for each skill
+        matched_skills: List[tuple[str, str]] = []  # (skill, worker_id)
+        unmatched_skills: List[str] = []
+
+        for skill in sorted_skills:
+            workers = self._match_by_exact_skill(skill)
+            if not workers:
+                unmatched_skills.append(skill)
+                continue
+
+            worker = self._select_least_loaded(workers)
+            if worker is None:
+                unmatched_skills.append(skill)
+                continue
+
+            matched_skills.append((skill, worker))
+
+        # If no skills matched at all, call fallback
+        if not matched_skills:
+            await self._notify_fallback(task)
+            return
+
+        # Create and enqueue subtasks for matched skills
+        for i, (skill, worker_id) in enumerate(matched_skills):
+            subtask = QueuedTask(
+                task_id=f"{task.task_id}_sub_{skill}",
+                type=task.type,
+                description=task.description,
+                skill_required=skill,
+                priority=task.priority,
+                timeout_seconds=task.timeout_seconds,
+                callback_chat_id=task.callback_chat_id,
+                metadata={
+                    "parent_task_id": task.task_id,
+                    "subtask_order": i,
+                    "source": "telegram",
+                },
+            )
+
+            await self._queue.enqueue(subtask)
+            logger.info(
+                "Multi-skill subtask enqueued",
+                subtask_id=subtask.task_id,
+                skill=skill,
+                worker_id=worker_id,
+                order=i,
+            )
+
+        # Notify user of dispatch
+        subtask_parts = [f"[{s}]\u2192{w}" for s, w in matched_skills]
+        message = (
+            f"\U0001f680 Task split into {len(matched_skills)} subtasks: "
+            f"{', '.join(subtask_parts)}"
+        )
+        await self._notify_user(message)
+
+        # Warn about unmatched skills
+        if unmatched_skills:
+            logger.warning(
+                "Multi-skill task has unmatched skills",
+                task_id=task.task_id,
+                unmatched_skills=unmatched_skills,
+            )
+            await self._notify_user(
+                f"\u26a0\ufe0f No matching worker for skills: "
+                f"{', '.join(unmatched_skills)}"
+            )
