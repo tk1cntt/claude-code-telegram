@@ -1,5 +1,6 @@
 """Unit tests for skill matching: keyword extraction, exact match, least-loaded, and select_worker chain."""
 
+import asyncio
 from typing import Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
@@ -236,4 +237,248 @@ class TestSelectLeastLoaded:
 
         result = dispatcher._select_least_loaded(["researcher", "coder", "qa"])
         assert result == "coder"  # alphabetically first
+
+
+# ============================================================
+# Task 3: Select worker chain and fallback tests
+# ============================================================
+
+
+class TestSelectWorkerChain:
+    """Tests for TaskDispatcher._select_worker() async method."""
+
+    @pytest.mark.asyncio
+    async def test_exact_skill_required_returns_coder(self):
+        """Task with explicit skill_required selects worker via exact match."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else []
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+        dispatcher._queue.active_count.return_value = 0
+
+        task = QueuedTask(
+            task_id="task_001",
+            type="code",
+            description="implement a new feature",
+            skill_required="code_generation",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        result = await dispatcher._select_worker(task)
+        assert result == "coder"
+        # Exact match was used (not keyword match)
+        mock_registry.find_workers_by_skill.assert_any_call("code_generation")
+
+    @pytest.mark.asyncio
+    async def test_any_skill_falls_through_to_keyword_match(self):
+        """Task with skill_required='any' falls through to keyword match."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["coder"] if s == "code_generation" else []
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+        dispatcher._queue.active_count.return_value = 0
+
+        task = QueuedTask(
+            task_id="task_002",
+            type="research",
+            description="implement something new",
+            skill_required="any",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        result = await dispatcher._select_worker(task)
+        # Fell through to keyword match ("implement" -> code_generation)
+        assert result == "coder"
+
+    @pytest.mark.asyncio
+    async def test_no_match_returns_none(self):
+        """Task with no matching skill and no keyword match returns None."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.return_value = []
+        mock_registry.get_workers.return_value = {}
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+        task = QueuedTask(
+            task_id="task_003",
+            type="general",
+            description="hello world",
+            skill_required="nonexistent",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        result = await dispatcher._select_worker(task)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_no_match_empty_skill_falls_to_keyword(self):
+        """Task with empty skill_required falls through to keyword match."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_registry.find_workers_by_skill.side_effect = lambda s: (
+            ["researcher"] if s == "web_research" else []
+        )
+        mock_profile = MagicMock()
+        mock_profile.max_concurrent_tasks = 5
+        mock_registry.get.return_value = mock_profile
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+        dispatcher._queue.active_count.return_value = 0
+
+        task = QueuedTask(
+            task_id="task_004",
+            type="research",
+            description="research the latest trends",
+            skill_required="",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        result = await dispatcher._select_worker(task)
+        assert result == "researcher"
+
+
+class TestNotifyFallback:
+    """Tests for TaskDispatcher._notify_fallback() async method."""
+
+    @pytest.mark.asyncio
+    async def test_fallback_sends_inline_keyboard_with_queue_and_cancel(self):
+        """Fallback sends message with Queue and Cancel buttons."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_bot = MagicMock()
+        mock_bot_manager = MagicMock()
+        mock_bot_manager.get_bot.return_value = mock_bot
+        mock_bot.app.bot.send_message = MagicMock(return_value=asyncio.coroutine(lambda: None)() if hasattr(asyncio, 'coroutine') else None)
+
+        # Use a proper async mock for send_message
+        async def fake_send(*args, **kwargs):
+            pass
+
+        mock_bot.app.bot.send_message = fake_send
+        mock_bot.app.bot.send_message = MagicMock()
+        mock_bot.app.bot.send_message.side_effect = fake_send
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=mock_bot_manager,
+            boss_chat_id=12345,
+        )
+
+        task = QueuedTask(
+            task_id="task_123",
+            type="code",
+            description="implement feature",
+            skill_required="nonexistent_skill",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._notify_fallback(task)
+
+        # Verify send_message was called with InlineKeyboardMarkup
+        call_args = mock_bot.app.bot.send_message.call_args
+        assert call_args is not None
+        kwargs = call_args[1]
+        assert "reply_markup" in kwargs
+        markup = kwargs["reply_markup"]
+        # Verify callback data
+        buttons_text = []
+        for row in markup.inline_keyboard:
+            for button in row:
+                buttons_text.append(button.callback_data)
+        assert "skill_queue:task_123" in buttons_text
+        assert "skill_cancel:task_123" in buttons_text
+
+    @pytest.mark.asyncio
+    async def test_fallback_message_content(self):
+        """Fallback message mentions no worker found."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_bot = MagicMock()
+        mock_bot_manager = MagicMock()
+        mock_bot_manager.get_bot.return_value = mock_bot
+
+        sent_messages = []
+
+        async def capture_send(*args, **kwargs):
+            sent_messages.append(kwargs.get("text", args[1] if len(args) > 1 else ""))
+
+        mock_bot.app.bot.send_message = capture_send
+
+        dispatcher = TaskDispatcher(
+            task_queue=MagicMock(),
+            agent_registry=mock_registry,
+            bot_manager=mock_bot_manager,
+            boss_chat_id=12345,
+        )
+
+        task = QueuedTask(
+            task_id="task_456",
+            type="code",
+            description="do something",
+            skill_required="some_skill",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._notify_fallback(task)
+
+        assert len(sent_messages) == 1
+        assert "no worker" in sent_messages[0].lower() or "not found" in sent_messages[0].lower()
 
