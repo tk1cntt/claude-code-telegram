@@ -63,6 +63,7 @@ def mock_task_dispatcher() -> MagicMock:
 def mock_task_status_repo() -> MagicMock:
     repo = MagicMock()
     repo.get_latest = AsyncMock(return_value=None)
+    repo.get_latest_by_session = AsyncMock(return_value=None)
     repo.insert = AsyncMock(return_value=1)
     return repo
 
@@ -339,7 +340,7 @@ class TestValidateSessionFreshness:
             timestamp=datetime.now(UTC) - timedelta(minutes=30),
             session_id="sess_123",
         )
-        mock_task_status_repo.get_latest = AsyncMock(return_value=fresh_status)
+        mock_task_status_repo.get_latest_by_session = AsyncMock(return_value=fresh_status)
 
         mgr = _make_recovery_manager(task_status_repo=mock_task_status_repo, session_expiry_hours=1.0)
         result = await mgr._validate_session_freshness("sess_123")
@@ -355,7 +356,7 @@ class TestValidateSessionFreshness:
             timestamp=datetime.now(UTC) - timedelta(hours=2),
             session_id="sess_123",
         )
-        mock_task_status_repo.get_latest = AsyncMock(return_value=stale_status)
+        mock_task_status_repo.get_latest_by_session = AsyncMock(return_value=stale_status)
 
         mgr = _make_recovery_manager(task_status_repo=mock_task_status_repo, session_expiry_hours=1.0)
         result = await mgr._validate_session_freshness("sess_123")
@@ -363,7 +364,7 @@ class TestValidateSessionFreshness:
 
     @pytest.mark.asyncio
     async def test_no_history_returns_true(self, mock_task_status_repo) -> None:
-        mock_task_status_repo.get_latest = AsyncMock(return_value=None)
+        mock_task_status_repo.get_latest_by_session = AsyncMock(return_value=None)
         mgr = _make_recovery_manager(task_status_repo=mock_task_status_repo, session_expiry_hours=1.0)
         result = await mgr._validate_session_freshness("sess_123")
         # No history → treat as fresh (will use fallback anyway)
@@ -412,7 +413,7 @@ class TestHandleTaskFailedFullFlow:
             timestamp=datetime.now(UTC) - timedelta(minutes=10),
             session_id="sess_123",
         )
-        mock_task_status_repo.get_latest = AsyncMock(return_value=fresh_status)
+        mock_task_status_repo.get_latest_by_session = AsyncMock(return_value=fresh_status)
 
         mgr = _make_recovery_manager(
             event_bus=mock_event_bus,

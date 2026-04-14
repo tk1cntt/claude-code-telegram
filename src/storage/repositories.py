@@ -1230,6 +1230,23 @@ class TaskStatusRepository:
             row = await cursor.fetchone()
             return TaskStatusHistoryModel.from_row(row) if row else None
 
+    async def get_latest_by_session(
+        self, session_id: str, bot_id: str = "default"
+    ) -> Optional[TaskStatusHistoryModel]:
+        """Get the most recent status record for a Claude session ID."""
+        async with self.db.get_connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM task_status_history
+                WHERE session_id = ? AND bot_id = ?
+                ORDER BY timestamp DESC
+                LIMIT 1
+                """,
+                (session_id, bot_id),
+            )
+            row = await cursor.fetchone()
+            return TaskStatusHistoryModel.from_row(row) if row else None
+
     async def get_active_tasks_status(
         self, bot_id: str = "default"
     ) -> Dict[str, TaskStatusHistoryModel]:

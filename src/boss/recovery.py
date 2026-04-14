@@ -106,6 +106,14 @@ class RecoveryManager:
         # Step 1: Validate worker identity (anti-spoofing per T-04-01)
         workers = self._agent_registry.get_workers()
         if event.worker_bot_id not in workers:
+            await self._log_recovery_attempt(
+                task_id=event.task_id,
+                attempt=1,
+                strategy="none",
+                outcome="aborted_spoofed",
+                old_session_id=None,
+                error=f"Unknown worker: {event.worker_bot_id}",
+            )
             logger.warning(
                 "Recovery aborted: unknown worker_bot_id — possible spoofing",
                 task_id=event.task_id,
@@ -124,6 +132,13 @@ class RecoveryManager:
 
         # Step 3: Race condition check — task may have completed (T-04-02)
         if task.status == "completed":
+            await self._log_recovery_attempt(
+                task_id=event.task_id,
+                attempt=task.retry_count + 1,
+                strategy="none",
+                outcome="aborted_race",
+                old_session_id=None,
+            )
             logger.debug(
                 "Recovery aborted: task already completed (race condition)",
                 task_id=event.task_id,
@@ -132,6 +147,14 @@ class RecoveryManager:
 
         # Step 4: Check retry limit (T-04-04)
         if task.retry_count >= self._max_retries:
+            await self._log_recovery_attempt(
+                task_id=event.task_id,
+                attempt=task.retry_count + 1,
+                strategy="none",
+                outcome="permanently_failed",
+                old_session_id=None,
+                error=event.error or "",
+            )
             await self._notify_user_permanently_failed(
                 event.task_id, event.error, task.retry_count
             )
@@ -246,7 +269,9 @@ class RecoveryManager:
         Queries TaskStatusRepository for latest status with the session_id.
         Returns False if the last status is older than session_expiry_hours.
         """
-        latest = await self._task_status_repo.get_latest(session_id, bot_id=self._bot_id)
+        latest = await self._task_status_repo.get_latest_by_session(
+            session_id, bot_id=self._bot_id
+        )
         if latest is None:
             # No history — treat as fresh (strategy selection will handle fallback)
             return True
@@ -291,30 +316,41 @@ class RecoveryManager:
         strategy: str,
         outcome: str,
         old_session_id: Optional[str],
+        error: str = "",
     ) -> None:
-        """Log recovery attempt to task_status_history table.
+        """Record recovery attempt in task_status_history (no new migration).
 
         Reuses existing table — no new migration needed.
+
+        Args:
+            task_id: Original task ID.
+            attempt: Recovery attempt number (1-based).
+            strategy: "checkpoint_resume" or "fallback_redispatch".
+            outcome: "dispatched", "permanently_failed", "aborted_race", "aborted_spoofed".
+            old_session_id: Session ID used for resume (None if fallback).
+            error: Error message if applicable.
         """
         from src.storage.models import TaskStatusHistoryModel
 
         status = TaskStatusHistoryModel(
             task_id=task_id,
-            worker_bot_id="recovery_manager",
+            worker_bot_id="",  # Recovery is boss-side, not worker-side
             phase=f"recovery_attempt_{attempt}",
-            tool_name=strategy,
-            files_modified=[json.dumps({
-                "attempt": attempt,
-                "strategy": strategy,
-                "outcome": outcome,
-                "old_session_id": old_session_id,
-            })],
+            tool_name=strategy,  # "checkpoint_resume" or "fallback_redispatch"
+            files_modified=[],
             elapsed_seconds=0.0,
             session_id=old_session_id,
             timestamp=datetime.now(UTC),
             bot_id=self._bot_id,
         )
         await self._task_status_repo.insert(status)
+        logger.info(
+            "Recovery attempt logged",
+            task_id=task_id,
+            attempt=attempt,
+            strategy=strategy,
+            outcome=outcome,
+        )
 
     async def _notify_user_permanently_failed(
         self, task_id: str, error: str, attempts: int,
