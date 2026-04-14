@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 3 planning complete — 4 plans created (03-01 through 03-04), checker passed (0 blockers)
-last_updated: "2026-04-14T10:15:00.000Z"
+stopped_at: Phase 05 Skill Routing complete — verified 5/5 must-haves, 43 tests passing
+last_updated: "2026-04-14T10:44:04.737Z"
 last_activity: 2026-04-14
 progress:
   total_phases: 6
-  completed_phases: 3
-  total_plans: 12
-  completed_plans: 8
-  percent: 67
+  completed_phases: 5
+  total_plans: 14
+  completed_plans: 14
+  percent: 100
 ---
 
 # Project State
@@ -21,25 +21,24 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 03 — status-reporting (PLANNED, ready to execute)
+**Current focus:** Phase 05 — Skill Routing
 
 ## Current Position
 
-Phase: 03 (status-reporting) — PLANNED
-Plan: 4 of 4
-Status: Plans created, checker passed (0 blockers, 0 warnings after fixes). Ready to execute.
+Phase: 06 (audit + observability)
+Plan: Not started
+Status: Phase 05 complete — 2 plans executed, 43 tests passing
 Last activity: 2026-04-14
 
-Progress: [█████████░░░░░░░░░] 67%
+Progress: [████████████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 8 (Phase 01: 3, Phase 01b: ~3, Phase 02: 2)
-- Total plans planned: 4 (Phase 03: 4)
-- Average duration: ~8 min
-- Total execution time: ~1 hours
+- Total plans completed: 14 (Phase 01: 3, Phase 01b: ~3, Phase 02: 2, Phase 03: 4, Phase 04: 3, Phase 05: 2)
+- Average duration: ~10 min
+- Total execution time: ~2 hours
 
 **By Phase:**
 
@@ -48,9 +47,9 @@ Progress: [█████████░░░░░░░░░] 67%
 | 01. Boss Coordinator | 3/3 | ✅ Complete | ~8 min |
 | 01b. Persistent Queue + Jira Sync | Impl. | ✅ Complete | -- |
 | 02. Worker Protocol | 2/2 | ✅ Complete | ~8 min |
-| 03. Status Reporting | 4/4 | Planned | -- |
-| 04. Recovery System | 0/3 | Pending | -- |
-| 05. Skill Routing | 0/0 | Pending | -- |
+| 03. Status Reporting | 4/4 | ✅ Complete | -- |
+| 04. Recovery System | 3/3 | ✅ Complete | -- |
+| 05. Skill Routing | 2/2 | ✅ Complete | -- |
 | 06. Audit + Observability | 0/0 | Pending | -- |
 
 **Recent Trend:**
@@ -64,7 +63,10 @@ Progress: [█████████░░░░░░░░░] 67%
   - Wave 3: 03-03 — BossTaskMonitor, /tasks /task_status /retry /cancel commands, inline keyboards
   - Wave 3: 03-04 — CheckpointManager, session_id persistence
 - Plan checker: 0 blockers, 0 warnings (after 2 blockers + 2 warnings fixed)
-- Phase 04: 3 plans defined in ROADMAP.md (not yet planned)
+- Phase 04: 3 plans executed — RecoveryManager, WorkerExecutor resume, recovery logging
+- Phase 05: 2 plans executed — two-tier skill matching, /dispatch + /skills commands, sequential multi-skill dispatch
+  - Wave 1: 05-01 — SKILL_KEYWORD_MAP, _match_by_exact_skill, _match_by_keywords, _select_least_loaded, _select_worker chain, _notify_fallback
+  - Wave 2: 05-02 — _dispatch_multi_skill, agentic_dispatch_command, agentic_skills_command, skill_callback_handler, SKILL_DISPATCH_ORDER
 - Trend: on track
 
 ## Accumulated Context
@@ -106,6 +108,12 @@ Progress: [█████████░░░░░░░░░] 67%
 - [Phase 3]: RecoveryManager explicitly deferred to Phase 4 (03-05 removed from Phase 3)
 - [Phase 4]: Session resume is NOT primary recovery strategy — always have fallback to `force_new=True`
 - [Phase 4]: Task IDs include attempt number (`task_xxx_attempt1`) to prevent race conditions on retry
+- [Phase 5]: Two-tier matching — exact skill first, keyword extraction fallback (D-01..D-04)
+- [Phase 5]: Static keyword map in `src/config/skill_keywords.py` — 10 skills, extendable (D-01..D-04)
+- [Phase 5]: Sequential multi-skill dispatch — subtask tree via PersistentQueue (D-05..D-08)
+- [Phase 5]: Fallback — no worker match → inline keyboard [Queue] [Cancel], no graceful degradation (D-09..D-13)
+- [Phase 5]: Least-loaded worker selection — pick worker with fewest active tasks, alphabetical tie-breaker (D-14..D-16)
+- [Phase 5]: No new SkillRouter class — enhanced TaskDispatcher._select_worker() directly (D-17..D-19)
 
 ### Pending Todos
 
@@ -126,6 +134,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-04-14T10:15:00.000Z
-Stopped at: Phase 3 planning complete — ready to execute
+Last session: 2026-04-14T10:44:04.737Z
+Stopped at: Phase 05 Skill Routing complete — 5 phases done (14 plans total, 100%)
 Resume file: None
