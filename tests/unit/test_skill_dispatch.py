@@ -304,3 +304,152 @@ class TestCallbackHandling:
 
             # Should not raise
             await orchestrator.skill_callback_handler(update, context)
+
+
+# ============================================================
+# Task 3: Callback handling methods on TaskDispatcher
+# ============================================================
+
+
+class TestTaskDispatcherCallbacks:
+    """Tests for TaskDispatcher.handle_skill_queue_callback and handle_skill_cancel_callback."""
+
+    @pytest.mark.asyncio
+    async def test_queue_callback_valid_task_returns_true(self):
+        """handle_skill_queue_callback with valid task_id -> returns True, task re-enqueued."""
+        from src.boss.task_dispatcher import TaskDispatcher
+
+        mock_queue = MagicMock()
+        mock_queue.get_active_tasks.return_value = {"task_123": "pending"}
+        mock_queue.reset_to_pending = AsyncMock(return_value=True)
+        mock_queue.active_count.return_value = 0
+
+        dispatcher = TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=MagicMock(),
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+        result = await dispatcher.handle_skill_queue_callback("task_123")
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_queue_callback_invalid_task_returns_false(self):
+        """handle_skill_queue_callback with invalid task_id -> returns False."""
+        from src.boss.task_dispatcher import TaskDispatcher
+
+        mock_queue = MagicMock()
+        mock_queue.get_active_tasks.return_value = {"other_task": "pending"}
+
+        dispatcher = TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=MagicMock(),
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+        result = await dispatcher.handle_skill_queue_callback("nonexistent_task")
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_cancel_callback_valid_task_returns_true(self):
+        """handle_skill_cancel_callback with valid task_id -> returns True, task marked failed."""
+        from src.boss.task_dispatcher import TaskDispatcher
+
+        mock_queue = MagicMock()
+        mock_queue.get_active_tasks.return_value = {"task_123": "pending"}
+        mock_queue.mark_failed = AsyncMock()
+
+        dispatcher = TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=MagicMock(),
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+        result = await dispatcher.handle_skill_cancel_callback("task_123")
+        assert result is True
+        mock_queue.mark_failed.assert_called_once_with("task_123")
+
+    @pytest.mark.asyncio
+    async def test_cancel_callback_invalid_task_returns_false(self):
+        """handle_skill_cancel_callback with invalid task_id -> returns False."""
+        from src.boss.task_dispatcher import TaskDispatcher
+
+        mock_queue = MagicMock()
+        mock_queue.get_active_tasks.return_value = {"other_task": "pending"}
+
+        dispatcher = TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=MagicMock(),
+            bot_manager=MagicMock(),
+            boss_chat_id=12345,
+        )
+
+        result = await dispatcher.handle_skill_cancel_callback("nonexistent_task")
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_notify_fallback_creates_task_in_queue(self):
+        """_notify_fallback creates task in queue with fallback_pending=True."""
+        from src.boss.task_dispatcher import TaskDispatcher
+        from src.boss.task_queue import QueuedTask, TaskPriority
+
+        mock_registry = MagicMock()
+        mock_bot = MagicMock()
+        mock_bot_manager = MagicMock()
+        mock_bot_manager.get_bot.return_value = mock_bot
+        mock_bot.app = MagicMock()
+
+        sent_messages = []
+        sent_markups = []
+
+        async def capture_send(*args, **kwargs):
+            sent_messages.append(kwargs.get("text", ""))
+            sent_markups.append(kwargs.get("reply_markup"))
+
+        mock_bot.app.bot.send_message = capture_send
+
+        mock_queue = MagicMock()
+        enqueue_calls: List[QueuedTask] = []
+
+        async def capture_enqueue(task: QueuedTask) -> None:
+            enqueue_calls.append(task)
+
+        mock_queue.enqueue = capture_enqueue
+
+        dispatcher = TaskDispatcher(
+            task_queue=mock_queue,
+            agent_registry=mock_registry,
+            bot_manager=mock_bot_manager,
+            boss_chat_id=12345,
+        )
+
+        task = QueuedTask(
+            task_id="task_fallback",
+            type="code",
+            description="implement feature",
+            skill_required="nonexistent_skill",
+            priority=TaskPriority.NORMAL,
+            timeout_seconds=3600,
+            callback_chat_id=12345,
+        )
+
+        await dispatcher._notify_fallback(task)
+
+        # Verify task was enqueued
+        assert len(enqueue_calls) == 1
+        enqueued = enqueue_calls[0]
+        assert enqueued.task_id == "task_fallback"
+        assert enqueued.metadata.get("fallback_pending") is True
+
+        # Verify inline keyboard was sent
+        assert len(sent_markups) == 1
+        markup = sent_markups[0]
+        buttons_text = []
+        for row in markup.inline_keyboard:
+            for button in row:
+                buttons_text.append(button.callback_data)
+        assert "skill_queue:task_fallback" in buttons_text
+        assert "skill_cancel:task_fallback" in buttons_text

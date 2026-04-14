@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import Dict, List, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -654,18 +654,19 @@ class TestNotifyFallback:
         mock_bot = MagicMock()
         mock_bot_manager = MagicMock()
         mock_bot_manager.get_bot.return_value = mock_bot
-        mock_bot.app.bot.send_message = MagicMock(return_value=asyncio.coroutine(lambda: None)() if hasattr(asyncio, 'coroutine') else None)
 
-        # Use a proper async mock for send_message
+        captured_kwargs: dict = {}
+
         async def fake_send(*args, **kwargs):
-            pass
+            captured_kwargs.update(kwargs)
 
-        mock_bot.app.bot.send_message = fake_send
-        mock_bot.app.bot.send_message = MagicMock()
-        mock_bot.app.bot.send_message.side_effect = fake_send
+        mock_bot.app.bot.send_message = MagicMock(side_effect=fake_send)
+
+        mock_queue = MagicMock()
+        mock_queue.enqueue = AsyncMock()
 
         dispatcher = TaskDispatcher(
-            task_queue=MagicMock(),
+            task_queue=mock_queue,
             agent_registry=mock_registry,
             bot_manager=mock_bot_manager,
             boss_chat_id=12345,
@@ -684,11 +685,8 @@ class TestNotifyFallback:
         await dispatcher._notify_fallback(task)
 
         # Verify send_message was called with InlineKeyboardMarkup
-        call_args = mock_bot.app.bot.send_message.call_args
-        assert call_args is not None
-        kwargs = call_args[1]
-        assert "reply_markup" in kwargs
-        markup = kwargs["reply_markup"]
+        assert "reply_markup" in captured_kwargs
+        markup = captured_kwargs["reply_markup"]
         # Verify callback data
         buttons_text = []
         for row in markup.inline_keyboard:
@@ -715,8 +713,11 @@ class TestNotifyFallback:
 
         mock_bot.app.bot.send_message = capture_send
 
+        mock_queue = MagicMock()
+        mock_queue.enqueue = AsyncMock()
+
         dispatcher = TaskDispatcher(
-            task_queue=MagicMock(),
+            task_queue=mock_queue,
             agent_registry=mock_registry,
             bot_manager=mock_bot_manager,
             boss_chat_id=12345,

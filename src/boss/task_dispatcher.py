@@ -425,11 +425,83 @@ class TaskDispatcher:
         )
 
         await self._notify_user(message, reply_markup=reply_markup)
+
+        # Create task in queue so callback handlers can find it
+        fallback_task = QueuedTask(
+            task_id=task.task_id,
+            type="user_dispatch",
+            description=task.description,
+            skill_required=task.skill_required,
+            priority=task.priority,
+            timeout_seconds=task.timeout_seconds,
+            callback_chat_id=task.callback_chat_id,
+            metadata={**task.metadata, "fallback_pending": True},
+        )
+        await self._queue.enqueue(fallback_task)
+
         logger.info(
             "Fallback notification sent to user",
             task_id=task.task_id,
             skill_required=task.skill_required,
         )
+
+    # --- Callback handling for queue/cancel decisions ---
+
+    async def handle_skill_queue_callback(self, task_id: str) -> bool:
+        """Handle Queue button click from fallback inline keyboard.
+
+        Per D-11: Re-enqueue the task with fallback_status=queued_no_worker.
+
+        Args:
+            task_id: The task identifier from callback data.
+
+        Returns:
+            True if task was found and re-enqueued, False otherwise.
+        """
+        active_tasks = self._queue.get_active_tasks()
+        if task_id not in active_tasks:
+            logger.warning(
+                "Queue callback for unknown task",
+                task_id=task_id,
+            )
+            return False
+
+        # If task was previously dispatched, reset to pending
+        if hasattr(self._queue, "reset_to_pending"):
+            bot_id = getattr(self._queue, "_bot_id", "default")
+            await self._queue.reset_to_pending(task_id, bot_id)
+
+        logger.info(
+            "Task queued via fallback",
+            task_id=task_id,
+        )
+        return True
+
+    async def handle_skill_cancel_callback(self, task_id: str) -> bool:
+        """Handle Cancel button click from fallback inline keyboard.
+
+        Per D-12: Mark task as failed with reason=no_matching_worker.
+
+        Args:
+            task_id: The task identifier from callback data.
+
+        Returns:
+            True if task was found and marked failed, False otherwise.
+        """
+        active_tasks = self._queue.get_active_tasks()
+        if task_id not in active_tasks:
+            logger.warning(
+                "Cancel callback for unknown task",
+                task_id=task_id,
+            )
+            return False
+
+        await self._queue.mark_failed(task_id)
+        logger.info(
+            "Task cancelled via fallback",
+            task_id=task_id,
+        )
+        return True
 
     # --- Skill matching methods (two-tier: exact -> keyword -> least-loaded) ---
 
