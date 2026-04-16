@@ -517,7 +517,7 @@ class ClaudeSDKManager:
 
             def _stderr_callback(line: str) -> None:
                 stderr_lines.append(line)
-                logger.debug("Claude CLI stderr", line=line)
+                logger.info("Claude CLI stderr", line=line)
 
             # Build system prompt, loading CLAUDE.md from working directory if present
             base_prompt = (
@@ -739,6 +739,11 @@ class ClaudeSDKManager:
 
                         # Break on ResultMessage — the CLI is done, no more messages
                         if isinstance(message, ResultMessage):
+                            logger.info(
+                                "Breaking on ResultMessage",
+                                session_id=getattr(message, "session_id", "unknown"),
+                                result=getattr(message, "result", "none")[:100],
+                            )
                             break
 
                         # Handle streaming callback
@@ -778,6 +783,9 @@ class ClaudeSDKManager:
                         "CLI process disconnecting",
                         cli_start_count=self._cli_start_count,
                         messages_collected=len(messages),
+                        last_message_type=type(messages[-1]).__name__
+                        if messages
+                        else "none",
                     )
                     await client.disconnect()
 

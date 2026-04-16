@@ -147,4 +147,5 @@ sessions/
 backups/
 uploads/
 config/mcp.json
+config/multi-bot.yaml
 .gitnexus
