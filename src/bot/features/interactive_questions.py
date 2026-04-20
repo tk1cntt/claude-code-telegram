@@ -24,14 +24,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import structlog
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest
 from telegram.ext import ApplicationHandlerStop, ContextTypes
 
 logger = structlog.get_logger()
-
-
-# ---------------------------------------------------------------------------
-# Pending question registry
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -51,13 +47,16 @@ class PendingQuestion:
 class TelegramContext:
     """Minimal Telegram context passed to the PreToolUse hook."""
 
-    bot: Any  # telegram.Bot
+    bot: Any
     chat_id: int
     user_id: int
     thread_id: Optional[int] = None
 
 
 _pending: Dict[Tuple[int, int], PendingQuestion] = {}
+
+
+_FALLBACK_ANSWER = "[Không gửi được câu hỏi tương tác lên Telegram]"
 
 
 def register_pending(user_id: int, chat_id: int, pq: PendingQuestion) -> None:
@@ -78,11 +77,6 @@ def cancel_pending(user_id: int, chat_id: int) -> None:
     pq = _pending.pop((user_id, chat_id), None)
     if pq is not None and not pq.future.done():
         pq.future.cancel()
-
-
-# ---------------------------------------------------------------------------
-# Keyboard builders
-# ---------------------------------------------------------------------------
 
 
 def format_question_text(question: str, options: List[Dict[str, Any]]) -> str:
@@ -140,19 +134,8 @@ def build_multi_select_keyboard(
     return InlineKeyboardMarkup(rows)
 
 
-# ---------------------------------------------------------------------------
-# PreToolUse hook factory
-# ---------------------------------------------------------------------------
-
-
-def make_ask_user_hook(
-    tg_ctx: TelegramContext,
-) -> Callable[..., Any]:
-    """Return an async PreToolUse hook callback that intercepts AskUserQuestion.
-
-    The hook sends inline keyboards to the Telegram chat and awaits
-    the user's selection before returning the answers back to Claude.
-    """
+def make_ask_user_hook(tg_ctx: TelegramContext) -> Callable[..., Any]:
+    """Return an async PreToolUse hook callback that intercepts AskUserQuestion."""
 
     async def hook(
         input_data: Dict[str, Any],
@@ -172,10 +155,11 @@ def make_ask_user_hook(
             options: List[Dict[str, Any]] = question.get("options", [])
             multi_select: bool = question.get("multiSelect", False)
 
-            if multi_select:
-                keyboard = build_multi_select_keyboard(options, q_idx, set())
-            else:
-                keyboard = build_single_select_keyboard(options, q_idx)
+            keyboard = (
+                build_multi_select_keyboard(options, q_idx, set())
+                if multi_select
+                else build_single_select_keyboard(options, q_idx)
+            )
 
             loop = asyncio.get_running_loop()
             future: asyncio.Future[str] = loop.create_future()
@@ -188,26 +172,52 @@ def make_ask_user_hook(
             register_pending(tg_ctx.user_id, tg_ctx.chat_id, pq)
 
             text = format_question_text(q_text, options)
+            kwargs: Dict[str, Any] = {
+                "chat_id": tg_ctx.chat_id,
+                "text": text,
+                "reply_markup": keyboard,
+                "parse_mode": "Markdown",
+            }
+            if tg_ctx.thread_id is not None:
+                kwargs["message_thread_id"] = tg_ctx.thread_id
+
             try:
-                kwargs: Dict[str, Any] = {
-                    "chat_id": tg_ctx.chat_id,
-                    "text": text,
-                    "reply_markup": keyboard,
-                    "parse_mode": "Markdown",
-                }
-                if tg_ctx.thread_id is not None:
-                    kwargs["message_thread_id"] = tg_ctx.thread_id
                 msg = await tg_ctx.bot.send_message(**kwargs)
                 pq.message_id = msg.message_id
+            except BadRequest as e:
+                if "Can't parse entities" in str(e):
+                    logger.warning(
+                        "Markdown parse failed for AskUserQuestion, retrying as plain text",
+                        error=str(e),
+                        question_index=q_idx,
+                    )
+                    try:
+                        plain_kwargs = {
+                            k: v for k, v in kwargs.items() if k != "parse_mode"
+                        }
+                        msg = await tg_ctx.bot.send_message(**plain_kwargs)
+                        pq.message_id = msg.message_id
+                    except Exception:
+                        logger.exception("Failed to send question to Telegram")
+                        cancel_pending(tg_ctx.user_id, tg_ctx.chat_id)
+                        answers[q_text] = _FALLBACK_ANSWER
+                        continue
+                else:
+                    logger.exception("Failed to send question to Telegram")
+                    cancel_pending(tg_ctx.user_id, tg_ctx.chat_id)
+                    answers[q_text] = _FALLBACK_ANSWER
+                    continue
             except Exception:
                 logger.exception("Failed to send question to Telegram")
                 cancel_pending(tg_ctx.user_id, tg_ctx.chat_id)
-                return {}
+                answers[q_text] = _FALLBACK_ANSWER
+                continue
 
             try:
                 answer = await future
             except asyncio.CancelledError:
-                return {}
+                answers[q_text] = _FALLBACK_ANSWER
+                continue
 
             answers[q_text] = answer
 
@@ -222,16 +232,11 @@ def make_ask_user_hook(
     return hook
 
 
-# ---------------------------------------------------------------------------
-# Telegram callback handler for askq: buttons
-# ---------------------------------------------------------------------------
-
-
 async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle inline keyboard callbacks for interactive questions.
 
     Matches both our own buttons (``askq:*``) and CLI's built-in
-    AskUserQuestion buttons (``ask:*``) since we can't hide the latter.
+    AskUserQuestion buttons (``ask:*") since we can't hide the latter.
     """
     query = update.callback_query
     if query is None:
@@ -240,7 +245,6 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     data = query.data or ""
     parts = data.split(":")
 
-    # Handle our own buttons (askq:*)
     if parts[0] == "askq" and len(parts) == 3:
         _prefix, q_idx_str, action = parts
         q_idx = int(q_idx_str)
@@ -252,16 +256,18 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             await query.answer("Question expired.", show_alert=True)
             return
 
-        # Single select: action is a digit
         if action.isdigit():
             idx = int(action)
             label = pq.options[idx].get("label", f"Option {idx}")
             resolve_pending(user_id, chat_id, label)
             await query.answer()
-            await query.edit_message_text(f"✓ {label}")
+            try:
+                await query.edit_message_text(f"✓ {label}")
+            except BadRequest as e:
+                if "Message is not modified" not in str(e):
+                    raise
             return
 
-        # Multi-select toggle: action starts with "t"
         if action.startswith("t") and action[1:].isdigit():
             idx = int(action[1:])
             if idx in pq.selected:
@@ -270,58 +276,69 @@ async def askq_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 pq.selected.add(idx)
             keyboard = build_multi_select_keyboard(pq.options, q_idx, pq.selected)
             await query.answer()
-            await query.edit_message_reply_markup(reply_markup=keyboard)
+            try:
+                await query.edit_message_reply_markup(reply_markup=keyboard)
+            except BadRequest as e:
+                if "Message is not modified" not in str(e):
+                    raise
             return
 
-        # Multi-select done
         if action == "done":
-            labels = [
-                pq.options[i].get("label", f"Option {i}")
-                for i in sorted(pq.selected)
-            ]
+            labels = [pq.options[i].get("label", f"Option {i}") for i in sorted(pq.selected)]
             answer = ", ".join(labels)
             resolve_pending(user_id, chat_id, answer)
             await query.answer()
-            await query.edit_message_text(f"✓ {answer}")
+            try:
+                await query.edit_message_text(f"✓ {answer}")
+            except BadRequest as e:
+                if "Message is not modified" not in str(e):
+                    raise
             return
 
-        # Other: free-text input requested
         if action == "other":
             pq.awaiting_other = True
             await query.answer()
-            await query.edit_message_text("Type your answer:")
+            try:
+                await query.edit_message_text("Type your answer:")
+            except BadRequest as e:
+                if "Message is not modified" not in str(e):
+                    raise
             return
 
     elif parts[0] == "ask":
-        # CLI's built-in AskUserQuestion button.
         label = ":".join(parts[1:])
-
         for (uid, cid), pq in list(_pending.items()):
-            is_other = label.lower() in ("other", "other…", "other...", "khác", "tùy chọn khác", "nhập khác")
+            is_other = label.lower() in (
+                "other",
+                "other…",
+                "other...",
+                "khác",
+                "tùy chọn khác",
+                "nhập khác",
+            )
             if is_other:
                 pq.awaiting_other = True
                 await query.answer()
-                await query.edit_message_text("Type your answer:")
+                try:
+                    await query.edit_message_text("Type your answer:")
+                except BadRequest as e:
+                    if "Message is not modified" not in str(e):
+                        raise
                 return
             resolve_pending(uid, cid, label)
             break
 
         await query.answer()
-        await query.edit_message_text(f"✓ {label}")
+        try:
+            await query.edit_message_text(f"✓ {label}")
+        except BadRequest as e:
+            if "Message is not modified" not in str(e):
+                raise
         return
 
 
-async def askq_other_text(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> None:
-    """Handle free-text replies for the 'Other...' option.
-
-    Raises ``ApplicationHandlerStop`` if the message was consumed (pending
-    question resolved), which prevents further handler groups (e.g. the
-    agentic_text handler at group 10) from processing this message.
-    If no pending "Other" question exists, returns normally so the message
-    falls through to the next handler group.
-    """
+async def askq_other_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle free-text replies for the 'Other...' option."""
     if update.message is None:
         return
 
@@ -337,15 +354,8 @@ async def askq_other_text(
     raise ApplicationHandlerStop()
 
 
-async def askq_catch_all(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> None:
-    """Catch typed text when there's a pending question (no "Other" clicked).
-
-    Runs at group 1 (before askq_other_text at group 5 and agentic_text at
-    group 10). If there's a pending question for this user, treat the typed
-    text as the answer and stop further processing.
-    """
+async def askq_catch_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Catch typed text when there's a pending question (no "Other" clicked)."""
     if update.message is None:
         return
 
