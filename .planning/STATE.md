@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 09 completed
-last_updated: "2026-04-12T10:28:00.000Z"
-last_activity: 2026-04-12 -- Phase 01 Boss Coordinator completed (3/3 plans)
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-04-13T10:34:08.369Z"
+last_activity: 2026-04-13
 progress:
-  total_phases: 6
-  completed_phases: 1
-  total_plans: 3
-  completed_plans: 3
-  percent: 17
+  total_phases: 7
+  completed_phases: 3
+  total_plans: 6
+  completed_plans: 6
+  percent: 100
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-09)
 
 **Core value:** User không cảm thấy đang dùng bot Telegram — họ cảm thấy như đang ngồi trước terminal với Claude CLI.
-**Current focus:** Phase 2 — Worker Protocol
+**Current focus:** Phase 02 — worker-protocol
 
 ## Current Position
 
-Phase: 1 (complete)
-Plan: Not started (Phase 2 next)
-Status: Ready to execute Phase 2
-Last activity: 2026-04-12 -- Phase 01 completed: Boss Coordinator
+Phase: 02 (worker-protocol) — EXECUTING
+Plan: 2 of 2
+Status: Ready to execute
+Last activity: 2026-04-13
 
 Progress: [██░░░░░░░░░░░░░░░░] 17%
 
@@ -56,6 +56,8 @@ Progress: [██░░░░░░░░░░░░░░░░] 17%
 - Phase 01: 3 plans, all completed (task queue, task dispatch, timeout enforcement)
 - Trend: on track
 
+| Phase 02 P02 | 8min | 3 tasks | 7 files |
+
 ## Accumulated Context
 
 ### Decisions
@@ -82,6 +84,8 @@ Progress: [██░░░░░░░░░░░░░░░░] 17%
 - [Phase 01]: `worker_chat_id` required in task metadata (Phase 1 workaround — Phase 2 adds worker registration)
 - [Phase 01]: No retry on failure — retry is Phase 4
 - [Phase 01]: Timeout uses `asyncio.create_task` (not `asyncio.wait_for`) to avoid blocking dispatch loop
+- [Phase 02]: WorkerExecutor created in _create_bot_instance (not main.py) to avoid circular dependency with per-bot ClaudeIntegration
+- [Phase 02]: worker_executors stored on BotManager, populated during bot creation
 
 ### Pending Todos
 
@@ -100,6 +104,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-04-12T10:28:00.000Z
-Stopped at: Phase 01 completed
-Resume file: .planning/phases/01-boss-coordinator/01-03-SUMMARY.md
+Last session: 2026-04-13T10:33:39.851Z
+Stopped at: Completed 02-02-PLAN.md
+Resume file: None

@@ -43,6 +43,7 @@ class BotManager:
         global_settings: Settings,
         storage: Storage,
         bot_settings_list: Optional[List[Settings]] = None,
+        agent_registry: Optional[Any] = None,
     ) -> None:
         """Initialize BotManager with config references.
 
@@ -52,6 +53,7 @@ class BotManager:
             storage: Shared Storage instance (multi-tenant from Phase 9)
             bot_settings_list: Optional per-bot Settings list. If None,
                 created from multi_config + global_settings.
+            agent_registry: AgentRegistry for worker discovery.
         """
         self.multi_config = multi_config
         self.global_settings = global_settings
@@ -59,6 +61,9 @@ class BotManager:
         self._bot_registry: Dict[str, BotHealth] = {}
         self._bot_instances: Dict[str, ClaudeCodeBot] = {}
         self._bot_tasks: Dict[str, asyncio.Task] = {}
+        self._agent_registry = agent_registry
+        # Worker executors keyed by bot_id, populated during _create_bot_instance
+        self._worker_executors: Dict[str, Any] = {}
 
         # Build per-bot settings map if provided
         self._bot_settings: Dict[str, Settings] = {}
@@ -111,6 +116,10 @@ class BotManager:
     def get_bot(self, bot_id: str) -> Optional[ClaudeCodeBot]:
         """Return ClaudeCodeBot instance or None."""
         return self._bot_instances.get(bot_id)
+
+    def get_worker_executor(self, bot_id: str) -> Optional[Any]:
+        """Return WorkerExecutor for a worker bot, or None."""
+        return self._worker_executors.get(bot_id)
 
     def get_bot_ids(self) -> List[str]:
         """Return list of registered bot IDs."""
@@ -213,10 +222,55 @@ class BotManager:
             "bot_id": bot_id,
         }
 
+        # Worker mode setup for non-boss bots (flag only — actual setup after bot creation)
+        is_worker = bot_id != "boss"
+
         # --- Create and store bot instance ---
         bot = ClaudeCodeBot(settings, deps)
         self._bot_instances[bot_id] = bot
         self._update_health(bot_id, "stopped")
+
+        # Set worker_mode flag now that bot exists
+        if is_worker:
+            bot.worker_mode = True
+
+            # Get approved directory from agent profile
+            profile = None
+            if self._agent_registry is not None:
+                profile = self._agent_registry.get(bot_id)
+            approved_dir = (
+                str(profile.approved_directory)
+                if profile and profile.approved_directory
+                else "."
+            )
+
+            # Create WorkerExecutor for this worker (per-bot ClaudeIntegration ready)
+            from src.bot.worker.execution import WorkerExecutor
+            from src.bot.worker.health_monitor import WorkerHealthMonitor
+
+            worker_executor = WorkerExecutor(
+                claude_integration=claude_integration,
+                event_bus=shared_bus,
+                bot_id=bot_id,
+                approved_directory=approved_dir,
+                storage=storage,
+                heartbeat_timeout=120,
+                max_total_timeout=profile.timeout_seconds
+                if profile
+                else 14400,
+                max_concurrent_tasks=profile.max_concurrent_tasks
+                if profile
+                else 1,
+            )
+            self._worker_executors[bot_id] = worker_executor
+            deps["worker_executor"] = worker_executor
+
+            health_monitor = WorkerHealthMonitor(
+                bot_id=bot_id,
+                event_bus=shared_bus,
+                approved_directory=approved_dir,
+            )
+            deps["worker_health_monitor"] = health_monitor
 
         logger.info(
             "Bot instance created",

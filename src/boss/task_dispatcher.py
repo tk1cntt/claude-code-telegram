@@ -30,15 +30,17 @@ class TaskDispatcher:
 
     def __init__(
         self,
-        task_queue: TaskQueue,
+        task_queue: Any,  # TaskQueue or PersistentQueue
         agent_registry: AgentRegistry,
         bot_manager: Any,  # BotManager — avoid circular import
         boss_chat_id: int,
+        worker_executors: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._queue = task_queue
         self._registry = agent_registry
         self._bot_manager = bot_manager
         self._boss_chat_id = boss_chat_id
+        self._worker_executors = worker_executors or {}
         self._timeout_manager = TaskTimeoutManager(
             task_queue, on_timeout=self.handle_timeout
         )
@@ -84,7 +86,7 @@ class TaskDispatcher:
         2. Fallback to any available worker
         3. Check availability (active_count < max_concurrent_tasks)
         4. Check authorization (can_dispatch_to)
-        5. Send task message via Telegram API
+        5. Direct dispatch via WorkerExecutor if available, else Telegram sendMessage
         """
         skill = task.skill_required
         worker_ids: List[str] = self._registry.find_workers_by_skill(skill)
@@ -130,10 +132,19 @@ class TaskDispatcher:
                 )
                 continue
 
-            # Attempt to send task message
-            success = await self._send_task_message(task, worker_id)
+            # Prefer direct dispatch if WorkerExecutor available
+            worker_executor = self._bot_manager.get_worker_executor(worker_id)
+            if worker_executor is not None:
+                success = await self._direct_dispatch(task, worker_id, worker_executor)
+            else:
+                # Fallback: sendMessage via Telegram
+                success = await self._send_task_message(task, worker_id)
+
             if success:
                 self._queue.mark_active(task.task_id)
+                # Persist dispatch state if using persistent queue
+                if hasattr(self._queue, "mark_dispatched"):
+                    await self._queue.mark_dispatched(task.task_id, worker_id)
                 self._timeout_manager.start_timeout(
                     task.task_id, task.timeout_seconds
                 )
@@ -141,6 +152,7 @@ class TaskDispatcher:
                     "Task dispatched",
                     task_id=task.task_id,
                     worker_id=worker_id,
+                    mode="direct" if worker_executor else "telegram",
                 )
                 dispatched = True
                 break
@@ -151,6 +163,44 @@ class TaskDispatcher:
             )
             # Re-enqueue for later
             await self._queue.enqueue(task)
+
+    async def _direct_dispatch(
+        self, task: QueuedTask, worker_id: str, executor: Any
+    ) -> bool:
+        """Dispatch task directly to WorkerExecutor.execute() (same-process).
+
+        Result comes back via EventBus (TaskCompletedEvent/TaskFailedEvent)
+        handled by ResultHandler. No Telegram messaging involved.
+        """
+        try:
+            task_data = {
+                "task_id": task.task_id,
+                "type": task.type,
+                "description": task.description,
+                "skill_required": task.skill_required,
+                "priority": int(task.priority),
+                "timeout_seconds": task.timeout_seconds,
+                "callback_chat_id": self._boss_chat_id,
+                "parent_task_id": task.metadata.get("parent_task_id"),
+                "created_at": task.created_at.isoformat(),
+            }
+
+            # Fire-and-forget: execute() publishes result events via EventBus
+            # ResultHandler will handle TaskCompletedEvent/TaskFailedEvent
+            asyncio.create_task(
+                executor.execute(task_data),
+                name=f"worker-execute-{task.task_id}",
+            )
+            return True
+
+        except Exception as e:
+            logger.error(
+                "Direct dispatch failed",
+                task_id=task.task_id,
+                worker_id=worker_id,
+                error=str(e),
+            )
+            return False
 
     async def _send_task_message(self, task: QueuedTask, worker_id: str) -> bool:
         """Send a task message to a worker bot via Telegram API.
