@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-09)
 Phase: 1 (complete)
 Plan: Not started (Phase 2 next)
 Status: Ready to execute Phase 2
-Last activity: 2026-04-12 -- Phase 01 completed: Boss Coordinator
+Last activity: 2026-04-27 - Completed quick task 260427-oil: Fix lỗi TypeError NoneType object is not subscriptable khi ResultMessage.result là None trong src/claude/sdk_integration.py
 
 Progress: [██░░░░░░░░░░░░░░░░] 17%
 
@@ -88,6 +88,12 @@ Progress: [██░░░░░░░░░░░░░░░░] 17%
 None yet.
 
 ### Blockers/Concerns
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Status | Directory |
+|---|-------------|------|--------|--------|-----------|
+| 260427-oil | Fix lỗi TypeError NoneType object is not subscriptable khi ResultMessage.result là None trong src/claude/sdk_integration.py | 2026-04-27 | 9255749 | Verified | [260427-oil-fix-l-i-typeerror-nonetype-object-is-not](./quick/260427-oil-fix-l-i-typeerror-nonetype-object-is-not/) |
 
 - **AskUserQuestion tool**: Claude sends tool call → bot doesn't display inline keyboard → Claude waits indefinitely (Phase 3 plan 03-01)
 - **Tool permission silent deny**: `can_use_tool` denies without notifying user (Phase 3 plan 03-02)
