@@ -739,10 +739,15 @@ class ClaudeSDKManager:
 
                         # Break on ResultMessage — the CLI is done, no more messages
                         if isinstance(message, ResultMessage):
+                            result_preview = getattr(message, "result", None)
                             logger.info(
                                 "Breaking on ResultMessage",
                                 session_id=getattr(message, "session_id", "unknown"),
-                                result=getattr(message, "result", "none")[:100],
+                                result=(
+                                    str(result_preview)[:100]
+                                    if result_preview is not None
+                                    else None
+                                ),
                             )
                             break
 
