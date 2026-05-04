@@ -13,6 +13,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from telegram.error import BadRequest
 
 from src.bot.features.interactive_questions import (
     PendingQuestion,
@@ -210,6 +211,7 @@ class TestMakeAskUserHook:
         assert result == {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
                 "updatedInput": {**tool_input, "answers": {"Continue?": "Yes"}},
             }
         }
@@ -260,7 +262,7 @@ class TestMakeAskUserHook:
         assert tg_ctx.bot.send_message.call_count == 2
 
     @pytest.mark.asyncio
-    async def test_send_failure_cancels_and_returns_empty(self):
+    async def test_send_failure_uses_fallback_answer(self):
         tg_ctx = _make_tg_ctx()
         tg_ctx.bot.send_message.side_effect = Exception("network error")
         hook = make_ask_user_hook(tg_ctx)
@@ -280,8 +282,61 @@ class TestMakeAskUserHook:
             tool_use_id="t4",
             context={},
         )
-        assert result == {}
+        assert result == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": {
+                    **tool_input,
+                    "answers": {
+                        "Fail?": "[Không gửi được câu hỏi tương tác lên Telegram]"
+                    },
+                },
+            }
+        }
         assert get_pending(tg_ctx.user_id, tg_ctx.chat_id) is None
+
+    @pytest.mark.asyncio
+    async def test_markdown_parse_error_retries_plain_text(self):
+        tg_ctx = _make_tg_ctx()
+        sent_msg = MagicMock()
+        sent_msg.message_id = 99
+        tg_ctx.bot.send_message.side_effect = [
+            BadRequest("Can't parse entities: bad markdown"),
+            sent_msg,
+        ]
+        hook = make_ask_user_hook(tg_ctx)
+
+        tool_input = {
+            "questions": [
+                {
+                    "question": "Bad * markdown _ question?",
+                    "options": [{"label": "Ok"}],
+                    "multiSelect": False,
+                }
+            ]
+        }
+
+        async def resolve_after_delay():
+            await asyncio.sleep(0.05)
+            resolve_pending(tg_ctx.user_id, tg_ctx.chat_id, "Ok")
+
+        task = asyncio.create_task(resolve_after_delay())
+        result = await hook(
+            {"tool_name": "AskUserQuestion", "tool_input": tool_input},
+            tool_use_id="t4a",
+            context={},
+        )
+        await task
+
+        assert tg_ctx.bot.send_message.call_count == 2
+        first_kwargs = tg_ctx.bot.send_message.call_args_list[0].kwargs
+        second_kwargs = tg_ctx.bot.send_message.call_args_list[1].kwargs
+        assert first_kwargs["parse_mode"] == "Markdown"
+        assert "parse_mode" not in second_kwargs
+        assert result["hookSpecificOutput"]["updatedInput"]["answers"] == {
+            "Bad * markdown _ question?": "Ok"
+        }
 
     @pytest.mark.asyncio
     async def test_thread_id_passed_when_set(self):

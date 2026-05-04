@@ -835,7 +835,7 @@ class MessageOrchestrator:
             kind = entry.get("kind", "tool")
             if kind == "text":
                 # Claude's intermediate reasoning/commentary/thinking
-                snippet = entry.get("detail", "")
+                snippet = escape_html(entry.get("detail", ""))
                 if verbose_level >= 2:
                     # Level 2: show full multi-line reasoning (up to 300 chars)
                     # Split lines and indent for readability
@@ -850,11 +850,14 @@ class MessageOrchestrator:
                     lines.append(f"\U0001f4ac {display}")
             else:
                 # Tool call
-                icon = _tool_icon(entry["name"])
-                if verbose_level >= 2 and entry.get("detail"):
-                    lines.append(f"{icon} {entry['name']}: {entry['detail']}")
+                name = entry["name"]
+                icon = _tool_icon(name)
+                safe_name = escape_html(name)
+                detail = escape_html(entry.get("detail", ""))
+                if verbose_level >= 2 and detail:
+                    lines.append(f"{icon} {safe_name}: {detail}")
                 else:
-                    lines.append(f"{icon} {entry['name']}")
+                    lines.append(f"{icon} {safe_name}")
 
         if len(activity_log) > 15:
             lines.insert(1, f"... ({len(activity_log) - 15} earlier entries)\n")

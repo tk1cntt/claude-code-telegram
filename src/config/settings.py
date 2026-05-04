@@ -130,6 +130,13 @@ class Settings(BaseSettings):
             "acceptEdits, bypassPermissions"
         ),
     )
+    claude_load_global_settings: bool = Field(
+        False,
+        description=(
+            "Load user-level Claude settings from ~/.claude in addition "
+            "to project .claude settings"
+        ),
+    )
     # NOTE: When changing this list, also update docs/tools.md,
     # docs/configuration.md, .env.example,
     # src/claude/facade.py (_get_admin_instructions),

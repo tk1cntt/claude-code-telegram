@@ -214,6 +214,23 @@ class TestClaudeSDKManager:
 
         assert response.content == "Extracted from messages"
 
+    async def test_execute_command_continues_after_empty_result(self, sdk_manager):
+        """Continue reading stream when ResultMessage.result is None."""
+        mock_factory = _mock_client_factory(
+            _make_result_message(result=None),
+            _make_assistant_message("Text after empty result"),
+        )
+
+        with patch(
+            "src.claude.sdk_integration.ClaudeSDKClient", side_effect=mock_factory
+        ):
+            response = await sdk_manager.execute_command(
+                prompt="Test prompt",
+                working_directory=Path("/test"),
+            )
+
+        assert response.content == "Text after empty result"
+
     async def test_execute_command_with_streaming(self, sdk_manager):
         """Test command execution with streaming callback."""
         stream_updates = []
@@ -239,6 +256,39 @@ class TestClaudeSDKManager:
         assert len(stream_updates) > 0
         assert any(update.type == "assistant" for update in stream_updates)
 
+    async def test_invalid_images_fallback_to_text_query(self, sdk_manager):
+        """Invalid image payloads should be ignored and fallback to text query."""
+        client = _mock_client(
+            _make_assistant_message("Text response"),
+            _make_result_message(),
+        )
+        with patch("src.claude.sdk_integration.ClaudeSDKClient", return_value=client):
+            await sdk_manager.execute_command(
+                prompt="Test prompt",
+                working_directory=Path("/test"),
+                images=[None, {"media_type": "image/png"}],
+            )
+
+        client.query.assert_awaited_once_with("Test prompt")
+
+    async def test_valid_images_use_multimodal_query(self, sdk_manager):
+        """Valid image payload should call multimodal query instead of text query."""
+        client = _mock_client(
+            _make_assistant_message("Image response"),
+            _make_result_message(),
+        )
+        with patch("src.claude.sdk_integration.ClaudeSDKClient", return_value=client):
+            await sdk_manager.execute_command(
+                prompt="Analyze image",
+                working_directory=Path("/test"),
+                images=[{"data": "abc123", "media_type": "image/png"}],
+            )
+
+        client.query.assert_awaited_once()
+        query_arg = client.query.await_args.args[0]
+        assert hasattr(query_arg, "__aiter__")
+        assert query_arg != "Analyze image"
+
     async def test_execute_command_timeout(self, sdk_manager):
         """Test command execution timeout."""
         from src.claude.exceptions import ClaudeTimeoutError
@@ -262,6 +312,26 @@ class TestClaudeSDKManager:
                     prompt="Test prompt",
                     working_directory=Path("/test"),
                 )
+
+    async def test_abort_error_maps_to_user_friendly_message(self, sdk_manager):
+        """AbortError from hook path maps to friendly Vietnamese message."""
+        from src.claude.exceptions import ClaudeProcessError
+
+        client = AsyncMock()
+        client.connect = AsyncMock()
+        client.disconnect = AsyncMock()
+        client.query = AsyncMock(side_effect=RuntimeError("AbortError: hook aborted"))
+
+        with patch("src.claude.sdk_integration.ClaudeSDKClient", return_value=client):
+            with pytest.raises(ClaudeProcessError) as exc_info:
+                await sdk_manager.execute_command(
+                    prompt="Test prompt",
+                    working_directory=Path("/test"),
+                )
+
+        assert str(exc_info.value) == (
+            "Không gửi được câu hỏi tương tác lên Telegram, vui lòng thử lại"
+        )
 
     async def test_execute_command_passes_mcp_config(self, tmp_path):
         """Test that MCP config is passed to ClaudeAgentOptions when enabled."""
@@ -1169,7 +1239,7 @@ class TestClaudeMdLoading:
         assert "# Project Rules" not in opts.system_prompt
 
     async def test_setting_sources_includes_project(self, sdk_manager, tmp_path):
-        """setting_sources=['project'] is passed to ClaudeAgentOptions."""
+        """Default setting_sources=['project'] is passed to ClaudeAgentOptions."""
         captured: list = []
         mock_factory = _mock_client_factory(
             _make_assistant_message("ok"),
@@ -1184,3 +1254,23 @@ class TestClaudeMdLoading:
 
         opts = captured[0]
         assert opts.setting_sources == ["project"]
+
+    async def test_setting_sources_include_user_when_enabled(
+        self, sdk_manager, tmp_path
+    ):
+        """setting_sources includes user when CLAUDE_LOAD_GLOBAL_SETTINGS is enabled."""
+        captured: list = []
+        sdk_manager.config.claude_load_global_settings = True
+        mock_factory = _mock_client_factory(
+            _make_assistant_message("ok"),
+            _make_result_message(),
+            capture_options=captured,
+        )
+
+        with patch(
+            "src.claude.sdk_integration.ClaudeSDKClient", side_effect=mock_factory
+        ):
+            await sdk_manager.execute_command(prompt="test", working_directory=tmp_path)
+
+        opts = captured[0]
+        assert opts.setting_sources == ["project", "user"]

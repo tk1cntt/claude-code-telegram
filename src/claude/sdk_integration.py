@@ -588,6 +588,15 @@ class ClaudeSDKManager:
                 "BASH_MAX_TIMEOUT_MS": "7200000",  # 2 hours for long bash commands
             }
 
+            setting_sources = ["project"]
+            if self.config.claude_load_global_settings:
+                setting_sources = ["project", "user"]
+            logger.info(
+                "Claude setting sources configured",
+                setting_sources=setting_sources,
+                load_global_settings=self.config.claude_load_global_settings,
+            )
+
             options = ClaudeAgentOptions(
                 max_turns=self.config.claude_max_turns,
                 model=self.config.claude_model or None,
@@ -603,7 +612,7 @@ class ClaudeSDKManager:
                     "excludedCommands": self.config.sandbox_excluded_commands or [],
                 },
                 system_prompt=base_prompt,
-                setting_sources=["project"],
+                setting_sources=setting_sources,
                 stderr=_stderr_callback,
                 max_buffer_size=10
                 * 1024
@@ -697,6 +706,16 @@ class ClaudeSDKManager:
                     if images:
                         content_blocks: List[Dict[str, Any]] = []
                         for img in images:
+                            if not isinstance(img, dict):
+                                logger.warning(
+                                    "Skipping invalid image payload",
+                                    payload_type=type(img).__name__,
+                                )
+                                continue
+                            image_data = img.get("data")
+                            if not image_data:
+                                logger.warning("Skipping image payload without data")
+                                continue
                             media_type = img.get("media_type", "image/png")
                             content_blocks.append(
                                 {
@@ -704,11 +723,15 @@ class ClaudeSDKManager:
                                     "source": {
                                         "type": "base64",
                                         "media_type": media_type,
-                                        "data": img["data"],
+                                        "data": image_data,
                                     },
                                 }
                             )
                         content_blocks.append({"type": "text", "text": prompt})
+
+                        if len(content_blocks) == 1:
+                            await client.query(prompt)
+                            return
 
                         multimodal_msg = {
                             "type": "user",
@@ -726,6 +749,9 @@ class ClaudeSDKManager:
                         await client.query(prompt)
 
                     async for raw_data in client._query.receive_messages():
+                        if raw_data is None:
+                            logger.warning("Skipping empty raw message from Claude SDK stream")
+                            continue
                         try:
                             message = parse_message(raw_data)
                         except MessageParseError as e:
@@ -737,11 +763,13 @@ class ClaudeSDKManager:
 
                         messages.append(message)
 
-                        # Break on ResultMessage — the CLI is done, no more messages
+                        # Break on ResultMessage only when it contains final text.
+                        # Some CLI versions may emit a ResultMessage with result=None
+                        # before later assistant text/events arrive.
                         if isinstance(message, ResultMessage):
                             result_preview = getattr(message, "result", None)
                             logger.info(
-                                "Breaking on ResultMessage",
+                                "Received ResultMessage",
                                 session_id=getattr(message, "session_id", "unknown"),
                                 result=(
                                     str(result_preview)[:100]
@@ -749,7 +777,8 @@ class ClaudeSDKManager:
                                     else None
                                 ),
                             )
-                            break
+                            if result_preview is not None:
+                                break
 
                         # Handle streaming callback
                         if stream_callback:
@@ -1118,12 +1147,26 @@ class ClaudeSDKManager:
                     f"Claude SDK task error: {exceptions[0] if exceptions else e}"
                 )
 
-            logger.error(
+            error_text = str(e)
+            if "AbortError" in error_text:
+                logger.warning(
+                    "AskUserQuestion hook aborted in Claude SDK",
+                    error=error_text,
+                    has_telegram_context=telegram_context is not None,
+                )
+                raise ClaudeProcessError(
+                    "Không gửi được câu hỏi tương tác lên Telegram, vui lòng thử lại"
+                )
+
+            logger.exception(
                 "Unexpected error in Claude SDK",
-                error=str(e),
+                error=error_text,
                 error_type=type(e).__name__,
+                messages_collected=len(messages) if 'messages' in locals() else 0,
+                has_telegram_context=telegram_context is not None,
+                has_images=bool(images),
             )
-            raise ClaudeProcessError(f"Unexpected error: {str(e)}")
+            raise ClaudeProcessError(f"Unexpected error: {error_text}")
 
     async def _handle_stream_message(
         self, message: Message, stream_callback: Callable[[StreamUpdate], None]

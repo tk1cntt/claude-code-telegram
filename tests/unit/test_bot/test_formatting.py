@@ -174,6 +174,33 @@ class TestResponseFormatter:
         cleaned = formatter._clean_text(text)
         assert "<b>bold</b>" in cleaned
 
+    def test_format_claude_response_preserves_existing_code_html(self, formatter):
+        """Test full pipeline preserves existing Telegram code HTML."""
+        text = "Result:\n<pre><code>print('hi')</code></pre>"
+        messages = formatter.format_claude_response(text)
+
+        assert len(messages) == 1
+        assert "<pre><code>print('hi')</code></pre>" in messages[0].text
+        assert "&lt;pre&gt;" not in messages[0].text
+
+    def test_format_claude_response_preserves_encoded_code_html(self, formatter):
+        """Test full pipeline normalizes encoded Telegram code HTML."""
+        text = "Result:\n&lt;pre&gt;&lt;code&gt;print('hi')&lt;/code&gt;&lt;/pre&gt;"
+        messages = formatter.format_claude_response(text)
+
+        assert len(messages) == 1
+        assert "<pre><code>print('hi')</code></pre>" in messages[0].text
+        assert "&amp;lt;pre" not in messages[0].text
+
+    def test_format_claude_response_preserves_nested_telegram_html(self, formatter):
+        """Test full pipeline preserves nested Telegram HTML."""
+        text = "Strategy: <b><code>trend_runner</code></b>"
+        messages = formatter.format_claude_response(text)
+
+        assert len(messages) == 1
+        assert "<b><code>trend_runner</code></b>" in messages[0].text
+        assert "&lt;b&gt;" not in messages[0].text
+
     def test_code_block_preservation(self, formatter):
         """Test that code blocks preserve special characters."""
         text = "Normal text\n```\ncode_with_underscores\n```"
@@ -308,6 +335,89 @@ class TestMarkdownToTelegramHtml:
     def test_fenced_code_block_escapes_html(self):
         result = markdown_to_telegram_html("```\n<script>alert(1)</script>\n```")
         assert "&lt;script&gt;" in result
+
+    def test_preserves_existing_pre_code_block(self):
+        result = markdown_to_telegram_html("<pre><code>print('hi')</code></pre>")
+        assert "<pre><code>print('hi')</code></pre>" in result
+        assert "&lt;pre&gt;" not in result
+        assert "&amp;lt;pre" not in result
+
+    def test_preserves_existing_pre_code_language_class(self):
+        text = '<pre><code class="language-python">print("hi")</code></pre>'
+        result = markdown_to_telegram_html(text)
+        assert '<pre><code class="language-python">' in result
+        assert 'print("hi")' in result
+        assert "&lt;pre" not in result
+
+    def test_normalizes_encoded_pre_code_block(self):
+        text = "&lt;pre&gt;&lt;code&gt;print('hi')&lt;/code&gt;&lt;/pre&gt;"
+        result = markdown_to_telegram_html(text)
+        assert "<pre><code>print('hi')</code></pre>" in result
+        assert "&lt;pre&gt;" not in result
+        assert "&amp;lt;pre" not in result
+
+    def test_existing_pre_code_escapes_inner_content_once(self):
+        text = "<pre><code>if (a < b && c > d) {}</code></pre>"
+        result = markdown_to_telegram_html(text)
+        assert "if (a &lt; b &amp;&amp; c &gt; d) {}" in result
+        assert "if (a < b" not in result
+        assert "&amp;lt;" not in result
+
+    def test_encoded_pre_code_escapes_inner_content_once(self):
+        text = "&lt;pre&gt;&lt;code&gt;if (a &lt; b &amp;&amp; c &gt; d) {}&lt;/code&gt;&lt;/pre&gt;"
+        result = markdown_to_telegram_html(text)
+        assert "if (a &lt; b &amp;&amp; c &gt; d) {}" in result
+        assert "&amp;lt;" not in result
+
+    def test_plain_unsafe_html_still_escaped(self):
+        result = markdown_to_telegram_html("<script>alert(1)</script>")
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result
+        assert "<script>" not in result
+
+    def test_preserves_nested_telegram_html(self):
+        result = markdown_to_telegram_html("<b><code>trend_runner</code></b>")
+        assert "<b><code>trend_runner</code></b>" in result
+        assert "&lt;b&gt;" not in result
+
+    def test_preserves_allowed_telegram_html_tags(self):
+        result = markdown_to_telegram_html(
+            "<u>under</u> <s>gone</s> <tg-spoiler>secret</tg-spoiler>"
+        )
+        assert "<u>under</u>" in result
+        assert "<s>gone</s>" in result
+        assert "<tg-spoiler>secret</tg-spoiler>" in result
+
+    def test_strips_disallowed_attributes_from_allowed_tags(self):
+        result = markdown_to_telegram_html('<b onclick="alert(1)">bold</b>')
+        assert result == "<b>bold</b>"
+        assert "onclick" not in result
+
+    def test_preserves_safe_anchor_href(self):
+        result = markdown_to_telegram_html(
+            '<a href="https://example.com?a=1&b=2">link</a>'
+        )
+        assert '<a href="https://example.com?a=1&amp;b=2">link</a>' in result
+
+    def test_rejects_unsafe_anchor_href(self):
+        result = markdown_to_telegram_html('<a href="javascript:alert(1)">x</a>')
+        assert result == "<a>x</a>"
+        assert "javascript:" not in result
+        assert "<a href=" not in result
+
+    def test_rejects_unsafe_markdown_link_href(self):
+        result = markdown_to_telegram_html("[x](javascript:alert(1))")
+        assert result == "x)"
+        assert "javascript:" not in result
+        assert "<a href=" not in result
+
+    def test_preserves_html_and_markdown_mix(self):
+        result = markdown_to_telegram_html("<b>HTML</b> and **markdown**")
+        assert "<b>HTML</b>" in result
+        assert "<b>markdown</b>" in result
+
+    def test_markdown_bold_still_converts_to_html(self):
+        result = markdown_to_telegram_html("**bold**")
+        assert "<b>bold</b>" in result
 
     def test_link(self):
         result = markdown_to_telegram_html("[text](https://example.com)")

@@ -730,6 +730,22 @@ class TestTypingHeartbeat:
         sig = inspect.signature(orchestrator._make_stream_callback)
         assert "chat" not in sig.parameters
 
+    def test_verbose_progress_escapes_assistant_html(self, agentic_settings, deps):
+        orchestrator = MessageOrchestrator(agentic_settings, deps)
+        text = orchestrator._format_verbose_progress(
+            [
+                {
+                    "kind": "text",
+                    "detail": "<b>Nguồn data <code>reasoning_text</code></b>",
+                }
+            ],
+            verbose_level=2,
+            start_time=0.0,
+        )
+
+        assert "&lt;b&gt;Nguồn data &lt;code&gt;reasoning_text&lt;/code&gt;&lt;/b&gt;" in text
+        assert "<b>Nguồn data" not in text
+
 
 async def test_group_thread_mode_rejects_non_forum_chat(group_thread_settings, deps):
     """Strict thread mode rejects updates outside configured forum chat."""
