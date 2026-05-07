@@ -748,9 +748,14 @@ class ClaudeSDKManager:
                     else:
                         await client.query(prompt)
 
+                    null_result_continues = 0
+                    max_null_result_continues = 3
+
                     async for raw_data in client._query.receive_messages():
                         if raw_data is None:
-                            logger.warning("Skipping empty raw message from Claude SDK stream")
+                            logger.warning(
+                                "Skipping empty raw message from Claude SDK stream"
+                            )
                             continue
                         try:
                             message = parse_message(raw_data)
@@ -779,6 +784,28 @@ class ClaudeSDKManager:
                             )
                             if result_preview is not None:
                                 break
+                            if null_result_continues < max_null_result_continues:
+                                null_result_continues += 1
+                                logger.warning(
+                                    "ResultMessage returned no text; sending continue",
+                                    continue_count=null_result_continues,
+                                    max_continues=max_null_result_continues,
+                                )
+                                try:
+                                    await client.query("continue")
+                                except CLIConnectionError as exc:
+                                    logger.warning(
+                                        "CLI process died during continue request, breaking loop",
+                                        error=str(exc),
+                                        messages_collected=len(messages),
+                                    )
+                                    break
+                                continue
+                            logger.warning(
+                                "ResultMessage returned no text after continue limit",
+                                max_continues=max_null_result_continues,
+                            )
+                            break
 
                         # Handle streaming callback
                         if stream_callback:
@@ -817,9 +844,9 @@ class ClaudeSDKManager:
                         "CLI process disconnecting",
                         cli_start_count=self._cli_start_count,
                         messages_collected=len(messages),
-                        last_message_type=type(messages[-1]).__name__
-                        if messages
-                        else "none",
+                        last_message_type=(
+                            type(messages[-1]).__name__ if messages else "none"
+                        ),
                     )
                     await client.disconnect()
 
@@ -931,24 +958,24 @@ class ClaudeSDKManager:
                 if isinstance(message, ResultMessage):
                     cost = getattr(message, "total_cost_usd", 0.0) or 0.0
                     claude_session_id = getattr(message, "session_id", None)
-                    result_content = getattr(message, "result", None)
-                    current_time = asyncio.get_event_loop().time()
-                    for msg in messages:
-                        if isinstance(msg, AssistantMessage):
-                            msg_content = getattr(msg, "content", [])
-                            if msg_content and isinstance(msg_content, list):
-                                for block in msg_content:
-                                    if isinstance(block, ToolUseBlock):
-                                        tools_used.append(
-                                            {
-                                                "name": getattr(
-                                                    block, "name", "unknown"
-                                                ),
-                                                "timestamp": current_time,
-                                                "input": getattr(block, "input", {}),
-                                            }
-                                        )
-                    break
+                    message_result = getattr(message, "result", None)
+                    if message_result is not None:
+                        result_content = message_result
+
+            current_time = asyncio.get_event_loop().time()
+            for msg in messages:
+                if isinstance(msg, AssistantMessage):
+                    msg_content = getattr(msg, "content", [])
+                    if msg_content and isinstance(msg_content, list):
+                        for block in msg_content:
+                            if isinstance(block, ToolUseBlock):
+                                tools_used.append(
+                                    {
+                                        "name": getattr(block, "name", "unknown"),
+                                        "timestamp": current_time,
+                                        "input": getattr(block, "input", {}),
+                                    }
+                                )
 
             # Fallback: extract session_id from StreamEvent messages if
             # ResultMessage didn't provide one (can happen with some CLI versions)
@@ -1035,6 +1062,16 @@ class ClaudeSDKManager:
                         )
                     else:
                         content = TASK_COMPLETED_MSG.format(tools_summary=tools_summary)
+
+            if (
+                not content
+                and not tools_used
+                and any(isinstance(msg, ResultMessage) for msg in messages)
+            ):
+                content = (
+                    "Claude returned no text output after automatic continue attempts. "
+                    "The session has been released. Please retry with more details."
+                )
 
             # PostToolUse hook: log tool usage summary for notification
             if tools_used and stream_callback:
@@ -1162,7 +1199,7 @@ class ClaudeSDKManager:
                 "Unexpected error in Claude SDK",
                 error=error_text,
                 error_type=type(e).__name__,
-                messages_collected=len(messages) if 'messages' in locals() else 0,
+                messages_collected=len(messages) if "messages" in locals() else 0,
                 has_telegram_context=telegram_context is not None,
                 has_images=bool(images),
             )
